@@ -1,0 +1,217 @@
+// @ts-check
+
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { build, loadConfig, tailwind, watch } from '../src/index.js';
+import { importPeer } from '../src/peer.js';
+
+const root = dirname(dirname(fileURLToPath(import.meta.url)));
+/** inside the repo, so the fixture resolves `tailwindcss` from node_modules */
+const tmpRoot = join(root, 'tmp');
+
+/** @type {string} */
+let dir;
+
+/**
+ * @param {Record<string, string>} files
+ */
+function writeFiles(files) {
+  for (const [path, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), content);
+  }
+}
+
+/** @param {string} path */
+const read = (path) => readFileSync(join(dir, path), 'utf8');
+
+before(() => {
+  mkdirSync(tmpRoot, { recursive: true });
+  dir = mkdtempSync(join(tmpRoot, 'fixture-'));
+  writeFiles({
+    '.browserslistrc': 'safari >= 13\n',
+    'src/main.js': "import { shared } from './shared.js';\nshared('main');\nimport('./lazy.js');\n",
+    'src/admin.js': "import { shared } from './shared.js';\nshared('admin');\n",
+    'src/shared.js': 'export const shared = (name) => console.log(name);\n',
+    'src/lazy.js': "console.log('lazy');\n",
+    'src/style.scss': '@use "partial";\nbody { color: red; }\n',
+    'src/_partial.scss': '.partial { display: flex; }\n',
+    'src/plain.css': '.plain { inset: 0; }\n',
+    'src/tw.css': '@import "tailwindcss";\n@source "../templates";\n',
+    'templates/index.php': '<div class="grid-cols-7"></div>\n',
+  });
+  process.chdir(dir);
+});
+
+after(() => {
+  process.chdir(root);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test('loads a config file, function form gets the mode', async () => {
+  writeFiles({
+    'build.config.mjs': "export default ({ mode }) => ({ entries: 'src/main.js', outDir: mode });\n",
+  });
+  assert.equal((await loadConfig('production')).outDir, 'production');
+  rmSync(join(dir, 'build.config.mjs'));
+});
+
+test('loads a .ts config file', async () => {
+  writeFiles({
+    'build.config.ts': "const outDir: string = 'out';\nexport default { entries: 'src/main.js', outDir };\n",
+  });
+  assert.equal((await loadConfig('development')).outDir, 'out');
+  rmSync(join(dir, 'build.config.ts'));
+});
+
+test('builds iife bundles and styles', async () => {
+  await build({
+    entries: ['src/main.js', 'src/style.scss', 'src/plain.css'],
+    outDir: 'dist/iife',
+    format: 'iife',
+    esbuild: { logLevel: 'silent' },
+  });
+  assert.match(read('dist/iife/main.js'), /^"use strict";\(\(\)=>\{/);
+  assert.doesNotMatch(read('dist/iife/main.js'), /EventSource/);
+  assert.match(read('dist/iife/style.css'), /\.partial\{display:flex\}/);
+  assert.match(read('dist/iife/plain.css'), /top:0/);
+});
+
+test('splitting needs esm', async () => {
+  await assert.rejects(build({ entries: 'src/main.js', outDir: 'dist/x', format: 'iife', splitting: true }), /format: "esm"/);
+});
+
+test('defaults to esm + splitting, chunks named [name]-[hash]', async () => {
+  await build({ entries: 'src/{main,admin}.js', outDir: 'dist/esm', esbuild: { logLevel: 'silent' } });
+  assert.match(read('dist/esm/main.js'), /^import/);
+  const files = readdirSync(join(dir, 'dist/esm'));
+  assert.ok(files.includes('main.js') && files.includes('admin.js'));
+  assert.ok(files.some((file) => /^lazy-[A-Z0-9]+\.js$/.test(file)), files.join());
+  assert.ok(files.some((file) => /^chunk-[A-Z0-9]+\.js$/.test(file)), files.join());
+});
+
+test('tailwind scans @source templates', async () => {
+  await build({ entries: 'src/tw.css', outDir: 'dist/tw', plugins: [tailwind()], esbuild: { logLevel: 'silent' } });
+  assert.match(read('dist/tw/tw.css'), /\.grid-cols-7/);
+});
+
+test('emptyOutDir', async () => {
+  writeFiles({ 'dist/keep/foreign.txt': 'x' });
+  await build({ entries: 'src/main.js', outDir: 'dist/keep', emptyOutDir: false, esbuild: { logLevel: 'silent' } });
+  assert.ok(existsSync(join(dir, 'dist/keep/foreign.txt')));
+  await build({ entries: 'src/main.js', outDir: 'dist/keep', esbuild: { logLevel: 'silent' } });
+  assert.ok(!existsSync(join(dir, 'dist/keep/foreign.txt')));
+});
+
+/**
+ * Collect server-sent events from the reload server
+ * @param {string} url
+ */
+async function listen(url) {
+  /** @type {string[]} */
+  const events = [];
+  const controller = new AbortController();
+  const response = await fetch(url, { signal: controller.signal });
+  const reader = /** @type {ReadableStream<Uint8Array>} */ (response.body).getReader();
+  const decoder = new TextDecoder();
+  (async () => {
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) return;
+        for (const block of decoder.decode(value).split('\n\n')) {
+          const [, event, data] = block.match(/event: (\w+)\ndata: (.*)/) ?? [];
+          if (event) events.push(`${event} ${data}`);
+        }
+      }
+    } catch {
+      /** aborted */
+    }
+  })();
+  /** @param {RegExp} pattern */
+  const waitFor = async (pattern) => {
+    for (let i = 0; i < 100; i++) {
+      const index = events.findIndex((event) => pattern.test(event));
+      if (index !== -1) return events.splice(0, index + 1).at(-1);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    throw new Error(`No event matching ${pattern}, got: ${events.join(', ')}`);
+  };
+  return { waitFor, close: () => controller.abort() };
+}
+
+test('watch: css injection, reload, refresh, one reload client with splitting', async () => {
+  const watcher = await watch({
+    entries: ['src/{main,admin}.js', 'src/style.scss', 'src/tw.css'],
+    outDir: 'dist/dev',
+    plugins: [tailwind()],
+    refresh: '**/*.php',
+    esbuild: { logLevel: 'silent' },
+  });
+  try {
+    assert.ok(watcher.reloadUrl);
+    const chunk = readdirSync(join(dir, 'dist/dev')).find((file) => file.startsWith('chunk-'));
+    assert.ok(chunk);
+    for (const file of ['main.js', chunk]) assert.match(read(`dist/dev/${file}`), /__bundlerLiveReload/);
+
+    const sse = await listen(watcher.reloadUrl);
+    /** esbuild polls for changes */
+    await new Promise((resolve) => setTimeout(resolve, 300));
+
+    writeFiles({ 'src/_partial.scss': '.partial { display: grid; }\n' });
+    /** Tailwind also scans the partial (finds `grid`): tw.css may get its own event first */
+    await sse.waitFor(/^css \[.*"style\.css"/);
+
+    writeFiles({ 'src/shared.js': 'export const shared = (name) => console.info(name);\n' });
+    assert.equal(await sse.waitFor(/^reload/), 'reload ');
+
+    writeFiles({ 'templates/index.php': '<div class="grid-cols-9"></div>\n' });
+    assert.equal(await sse.waitFor(/^reload/), 'reload ');
+    assert.match(read('dist/dev/tw.css'), /\.grid-cols-9/);
+    sse.close();
+  } finally {
+    await watcher.stop();
+  }
+});
+
+test('missing peer: install hint for the project\'s package manager', async () => {
+  writeFiles({ 'package.json': '{ "packageManager": "pnpm@12.0.0" }' });
+  await assert.rejects(importPeer('not-installed-pkg', 'thing()'), {
+    message: 'thing() needs not-installed-pkg. Install: pnpm add -D not-installed-pkg',
+  });
+  rmSync(join(dir, 'package.json'));
+});
+
+test('watch: a devServer plugin replaces the reload server', async () => {
+  /** @type {(string[] | undefined)[]} */
+  const reloads = [];
+  let stopped = false;
+  const watcher = await watch({
+    entries: 'src/style.scss',
+    outDir: 'dist/devserver',
+    url: 'https://example.test',
+    esbuild: { logLevel: 'silent' },
+    plugins: [
+      {
+        name: 'stub',
+        async devServer({ url }) {
+          assert.equal(url, 'https://example.test');
+          return { reload: (cssFiles) => reloads.push(cssFiles), stop: () => (stopped = true) };
+        },
+      },
+    ],
+  });
+  try {
+    assert.equal(watcher.reloadUrl, undefined);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    writeFiles({ 'src/_partial.scss': '.partial { display: block; }\n' });
+    for (let i = 0; i < 100 && !reloads.length; i++) await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.deepEqual(reloads, [['style.css']]);
+  } finally {
+    await watcher.stop();
+  }
+  assert.ok(stopped);
+});
