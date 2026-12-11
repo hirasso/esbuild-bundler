@@ -8,10 +8,29 @@
 import { parseArgs } from 'node:util';
 import { build, loadConfig, watch } from './index.ts';
 
-const { values: args, positionals } = parseArgs({
-  allowPositionals: true,
-  options: { config: { type: 'string', short: 'c' } },
-});
+const usage = `Usage: bundler [dev|build] [--config <file>]
+
+  dev (default)   watch mode with live reload, production build on exit
+  build           build once, minified
+  -c, --config    config file (default: build.config.{ts,mjs,js} in the cwd)
+  -h, --help      show this help`;
+
+let parsed;
+try {
+  parsed = parseArgs({
+    allowPositionals: true,
+    options: { config: { type: 'string', short: 'c' }, help: { type: 'boolean', short: 'h' } },
+  });
+} catch (error) {
+  console.error(`${error instanceof Error ? error.message : error}\n\n${usage}`);
+  process.exit(1);
+}
+const { values: args, positionals } = parsed;
+
+if (args.help) {
+  console.log(usage);
+  process.exit(0);
+}
 
 const [command = 'dev'] = positionals;
 
@@ -34,7 +53,7 @@ try {
       });
     }
   } else {
-    console.error(`Unknown command: ${command}. Usage: bundler [dev|build] [--config <file>]`);
+    console.error(`Unknown command: ${command}\n\n${usage}`);
     process.exit(1);
   }
 } catch (error) {
