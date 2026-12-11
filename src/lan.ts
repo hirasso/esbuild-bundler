@@ -94,9 +94,10 @@ async function startProxy(url: string, options: LanAccessOptions, addReloadClien
     }
 
     const upstream = http.request(
-      { hostname: target.hostname, port: target.port || 80, method: req.method, path: req.url, headers },
+      { hostname: target.hostname, port: target.port, method: req.method, path: req.url, headers },
       (response) => {
-        const status = response.statusCode ?? 502;
+        /** always set on client responses */
+        const status = response.statusCode!;
         const headers = { ...response.headers };
         /** would block inline scripts and the reload client */
         delete headers['content-security-policy'];

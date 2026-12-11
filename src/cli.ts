@@ -22,7 +22,7 @@ try {
     options: { config: { type: 'string', short: 'c' }, help: { type: 'boolean', short: 'h' } },
   });
 } catch (error) {
-  console.error(`${error instanceof Error ? error.message : String(error)}\n\n${usage}`);
+  console.error(`${(error as Error).message}\n\n${usage}`);
   process.exit(1);
 }
 const { values: args, positionals } = parsed;
@@ -35,9 +35,10 @@ if (args.help) {
 const [command = 'dev'] = positionals;
 
 try {
+  /** esbuild.build() rejects on errors */
   if (command === 'build') {
-    const { errors } = await build(await loadConfig('production', args.config));
-    process.exit(errors.length ? 1 : 0);
+    await build(await loadConfig('production', args.config));
+    process.exit(0);
   } else if (command === 'dev') {
     const watcher = await watch(await loadConfig('development', args.config));
     // don't leave a dev build behind (it keeps polling the reload server)
@@ -45,8 +46,8 @@ try {
       process.once(signal, async () => {
         await watcher.stop();
         try {
-          const { errors } = await build(await loadConfig('production', args.config));
-          process.exit(errors.length ? 1 : 0);
+          await build(await loadConfig('production', args.config));
+          process.exit(0);
         } catch {
           process.exit(1);
         }

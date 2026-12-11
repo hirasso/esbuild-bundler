@@ -133,7 +133,7 @@ function stylesPlugin({ isProduction, plugins }: { isProduction: boolean; plugin
         path: string,
         map: ProcessOptions['map'],
         watchFiles: string[] = [],
-      ): Promise<esbuild.OnLoadResult> => {
+      ): Promise<esbuild.OnLoadResult & { watchFiles: string[] }> => {
         const result = await processor.process(css, { from: path, to: path, map });
         /**
          * Tailwind's `@source` files: esbuild then rebuilds on template changes, new files included.
@@ -151,12 +151,12 @@ function stylesPlugin({ isProduction, plugins }: { isProduction: boolean; plugin
        * esbuild snapshots watched files only after onLoad returns: a change while loading would be lost.
        * Load again if one changed in the meantime
        */
-      const load = async (path: string, getResult: () => Promise<esbuild.OnLoadResult>) => {
+      const load = async (path: string, getResult: () => ReturnType<typeof process>) => {
         for (let attempt = 1; ; attempt++) {
           const start = Date.now();
           try {
             const result = await getResult();
-            const files = [path, ...(result.watchFiles ?? [])];
+            const files = [path, ...result.watchFiles];
             const isStale = files.some((file) => (statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0) >= start);
             if (!isStale || attempt === 3) return result;
           } catch (error) {
@@ -195,6 +195,7 @@ function stylesPlugin({ isProduction, plugins }: { isProduction: boolean; plugin
   };
 }
 
+/* node:coverage disable */
 /**
  * Runs in the browser (injected as a banner in dev builds)
  * With `splitting` the banner lands in every chunk: one client per page only
@@ -221,6 +222,7 @@ function liveReloadClient(url: string, siteHost: string | undefined, proxyPath: 
     }
   });
 }
+/* node:coverage enable */
 
 /**
  * Get the esbuild options for a config
@@ -239,7 +241,7 @@ export function getBuildOptions(
   const entryPoints = [config.entries].flat().flatMap((pattern) => globSync(pattern));
   if (!entryPoints.length) throw new Error(`No entry files found for ${JSON.stringify(config.entries)}`);
 
-  const options: esbuild.BuildOptions = {
+  const options = {
     entryPoints,
     absWorkingDir: process.cwd(),
     outdir: config.outDir,
@@ -266,13 +268,13 @@ export function getBuildOptions(
       ...internalPlugins,
     ],
     logLevel: 'info',
-  };
+  } satisfies esbuild.BuildOptions;
   return {
     ...options,
     ...extra,
     loader: { ...options.loader, ...extra.loader },
     define: { ...options.define, ...extra.define },
-    plugins: [...(options.plugins ?? []), ...(extra.plugins ?? [])],
+    plugins: [...options.plugins, ...(extra.plugins ?? [])],
   };
 }
 

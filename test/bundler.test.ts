@@ -1,11 +1,27 @@
-import { test, before, after } from 'node:test';
+import { test, before, after, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createServer } from 'node:http';
-import type { AddressInfo } from 'node:net';
-import { build, copy, favicons, lanAccess, loadConfig, tailwind, watch } from '../src/index.ts';
+import { createServer, type Server } from 'node:http';
+import { connect, type AddressInfo, type Socket } from 'node:net';
+import os from 'node:os';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { syncBuiltinESMExports } from 'node:module';
+import type { OnLoadArgs, OnLoadResult, PluginBuild } from 'esbuild';
+import {
+  build,
+  copy,
+  defineConfig,
+  favicons,
+  getBuildOptions,
+  lanAccess,
+  loadConfig,
+  tailwind,
+  watch,
+  type BundlerPlugin,
+} from '../src/index.ts';
 import { importPeer } from '../src/peer.ts';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -22,6 +38,17 @@ function writeFiles(files: Record<string, string>) {
 }
 
 const read = (path: string) => readFileSync(join(dir, path), 'utf8');
+
+const listenOn = (server: Server, port = 0) =>
+  new Promise<number>((resolve) => server.listen(port, () => resolve((server.address() as AddressInfo).port)));
+
+/** a port nothing listens on */
+async function getClosedPort() {
+  const server = createServer();
+  const port = await listenOn(server);
+  await new Promise((resolve) => server.close(resolve));
+  return port;
+}
 
 before(() => {
   mkdirSync(tmpRoot, { recursive: true });
@@ -73,6 +100,83 @@ test('loads a .ts config file', async () => {
   });
   assert.equal((await loadConfig('development')).outDir, 'out');
   rmSync(join(dir, 'bundler.config.ts'));
+});
+
+test('defineConfig returns the config, loadConfig without a config file throws', async () => {
+  const config = { entries: 'src/main.js', outDir: 'x' };
+  assert.equal(defineConfig(config), config);
+  await assert.rejects(loadConfig('production'), /No config file found \(bundler\.config\.ts, /);
+  await assert.rejects(loadConfig('production', 'missing.mjs'), /No config file found \(missing\.mjs\)/);
+});
+
+test('getBuildOptions: no entries, extra esbuild plugins go last', () => {
+  assert.throws(() => getBuildOptions({ entries: 'nope/*.js', outDir: 'x' }, 'production'), /No entry files found for "nope\/\*\.js"/);
+  const extra = { name: 'extra', setup() {} };
+  const options = getBuildOptions({ entries: 'src/main.js', outDir: 'x', esbuild: { plugins: [extra] } }, 'production');
+  assert.equal(options.plugins?.at(-1), extra);
+});
+
+test('emptyOutDir: never the project root or outside of it', async () => {
+  const warn = mock.method(console, 'warn', () => {});
+  const outside = `../${basename(dir)}-outside`;
+  try {
+    writeFiles({ 'keep.txt': 'x', [`${outside}/keep.txt`]: 'x' });
+    for (const outDir of ['.', outside]) {
+      await build({ entries: 'src/lazy.js', outDir, esbuild: { logLevel: 'silent' } });
+      assert.ok(existsSync(join(dir, outDir, 'keep.txt')), outDir);
+    }
+    assert.equal(warn.mock.callCount(), 2);
+  } finally {
+    warn.mock.restore();
+    rmSync(join(dir, outside), { recursive: true, force: true });
+  }
+});
+
+/**
+ * Run the styles plugin's setup with a fake build: get its css onLoad callback
+ */
+async function getCssLoader(plugins: BundlerPlugin[]) {
+  const loaders: ((args: OnLoadArgs) => Promise<OnLoadResult>)[] = [];
+  const [styles] = getBuildOptions({ entries: 'src/main.js', outDir: 'x', plugins }, 'production').plugins ?? [];
+  await styles!.setup({ initialOptions: {}, onLoad: (_options: unknown, callback: never) => loaders.push(callback) } as unknown as PluginBuild);
+  return (path: string) => loaders[0]!({ path: join(dir, path) } as OnLoadArgs);
+}
+
+test('styles: reloads files changed while loading (max 3 times), reports plugin errors', async () => {
+  let behavior: 'touch-once' | 'touch-always' | 'throw-string' | 'throw-remote' = 'touch-once';
+  let runs = 0;
+  const load = await getCssLoader([
+    {
+      name: 'test',
+      postcss: () => [
+        {
+          postcssPlugin: 'test',
+          Once(_root, { result }) {
+            runs++;
+            if (behavior === 'throw-string') throw 'plain string';
+            if (behavior === 'throw-remote') throw Object.assign(new Error('remote'), { span: { url: new URL('https://example.test/a.scss') } });
+            if (behavior === 'touch-always' || runs === 1) writeFileSync(join(dir, 'src/plain.css'), read('src/plain.css'));
+            result.messages.push({ type: 'dependency', plugin: 'test', file: join(tmpRoot, 'missing.css'), parent: '' });
+          },
+        },
+      ],
+    },
+  ]);
+
+  /** a missing watch file isn't stale */
+  assert.ok((await load('src/plain.css')).contents);
+  assert.equal(runs, 2);
+
+  behavior = 'touch-always';
+  runs = 0;
+  assert.ok((await load('src/plain.css')).contents);
+  assert.equal(runs, 3);
+
+  behavior = 'throw-string';
+  assert.deepEqual(await load('src/plain.css'), { errors: [{ text: 'plain string' }], watchFiles: [] });
+
+  behavior = 'throw-remote';
+  assert.deepEqual(await load('src/plain.css'), { errors: [{ text: 'remote' }], watchFiles: [] });
 });
 
 test('builds iife bundles and styles', async () => {
@@ -202,6 +306,33 @@ test('watch: fixing a broken sass partial rebuilds', async () => {
   }
 });
 
+test('watch: reloadPort with url, refresh despite build errors, stop ends reload streams', async () => {
+  writeFiles({ 'src/refresh.js': 'console.log(1);\n' });
+  const reloadPort = await getClosedPort();
+  const log = mock.method(console, 'log', () => {});
+  const watcher = await watch({
+    entries: 'src/refresh.js',
+    outDir: 'dist/refresh',
+    url: 'https://example.test',
+    reloadPort,
+    refresh: '*.php',
+    esbuild: { logLevel: 'silent' },
+  });
+  log.mock.restore();
+  let sse;
+  try {
+    assert.equal(watcher.reloadUrl, `https://example.test:${reloadPort}`);
+    sse = await listen(`http://localhost:${reloadPort}`);
+    writeFiles({ 'src/refresh.js': 'console.log(;\n' });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    writeFiles({ 'page.php': '<?php' });
+    assert.equal(await sse.waitFor(/^reload/), 'reload ');
+  } finally {
+    await watcher.stop();
+    sse?.close();
+  }
+});
+
 test('copy(): folders, files and globs below their base', async () => {
   writeFiles({
     'static/logo.svg': '<svg/>',
@@ -247,6 +378,72 @@ test('favicons(): icons, manifest, favicon.ico in another folder', async () => {
   assert.equal(JSON.parse(read('dist/fav/favicons/manifest.webmanifest')).short_name, 'TS');
 });
 
+test('copy() and favicons() write to the cwd without outdir', async () => {
+  writeFiles({
+    'static/logo.svg': '<svg/>',
+    'icon.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64"/></svg>',
+  });
+  const fakeBuild = { initialOptions: {} } as PluginBuild;
+  await copy([{ src: 'static/logo.svg', dest: 'copied' }]).setup!(fakeBuild);
+  assert.ok(existsSync(join(dir, 'copied/logo.svg')));
+  await favicons({ src: 'icon.svg', name: 'Site', dest: 'fav-cwd' }).setup!(fakeBuild);
+  assert.equal(JSON.parse(read('fav-cwd/manifest.webmanifest')).short_name, 'Site');
+});
+
+test('missing peer: install hint from lockfiles, else npm', async () => {
+  const message = (install: string) => ({ message: `thing() needs not-installed-pkg. Install: ${install} not-installed-pkg` });
+  await assert.rejects(importPeer('not-installed-pkg', 'thing()'), message('npm install -D'));
+  for (const [lockfile, install] of [['yarn.lock', 'yarn add -D'], ['bun.lockb', 'bun add -d']] as const) {
+    writeFiles({ [lockfile]: '' });
+    await assert.rejects(importPeer('not-installed-pkg', 'thing()'), message(install));
+    rmSync(join(dir, lockfile));
+  }
+});
+
+test('missing peer: pnpm allows build scripts, other import errors pass through', async () => {
+  writeFiles({ 'package.json': '{ "packageManager": "pnpm@12.0.0" }' });
+  await assert.rejects(importPeer('not-installed-pkg', 'x', ['sass', 'favilib', 'not-installed-pkg']), {
+    message: "x needs sass + favilib + not-installed-pkg. Install: pnpm add -D sass favilib not-installed-pkg --allow-build='!@parcel/watcher' --allow-build=sharp",
+  });
+  rmSync(join(dir, 'package.json'));
+  await assert.rejects(importPeer('data:text/javascript,throw new Error("boom")', 'x'), /boom/);
+});
+
+test('lanAccess(): needs a valid url, next free port, detected LAN IP, 502 if the target is down', async () => {
+  const plugin = lanAccess({ proxyTarget: `http://localhost:${await getClosedPort()}`, port: 3200 });
+  const devServer = (url?: string) => plugin.devServer!({ url, addReloadClient: () => {} });
+  await assert.rejects(devServer(), /needs `url`/);
+  await assert.rejects(devServer('not a url'), /Invalid url: not a url/);
+
+  const blockers = Array.from({ length: 20 }, () => createServer());
+  await listenOn(blockers[0]!, 3200);
+  const log = mock.method(console, 'log', () => {});
+  const warn = mock.method(console, 'warn', () => {});
+  try {
+    const proxy = await devServer('https://example.test');
+    assert.match(String(warn.mock.calls[0]?.arguments[0]), /Port 3200 is taken, using 3201/);
+    const response = await fetch('http://localhost:3201');
+    assert.equal(response.status, 502);
+    assert.match(await response.text(), /not reachable/);
+    proxy.stop();
+
+    /** no LAN IP detected: placeholder, no QR code */
+    mock.method(os, 'networkInterfaces', () => ({}));
+    syncBuiltinESMExports();
+    const offline = await devServer('https://example.test');
+    assert.ok(log.mock.calls.some((call) => String(call.arguments[0]).includes('<lan-ip>')));
+    offline.stop();
+
+    for (const [i, blocker] of blockers.entries()) if (i) await listenOn(blocker, 3200 + i);
+    await assert.rejects(devServer('https://example.test'), /No free port in 3200–3219/);
+    await assert.rejects(lanAccess({ port: 70000 }).devServer!({ url: 'https://example.test', addReloadClient: () => {} }), RangeError);
+  } finally {
+    mock.restoreAll();
+    syncBuiltinESMExports();
+    for (const blocker of blockers) blocker.close();
+  }
+});
+
 test("missing peer: install hint for the project's package manager", async () => {
   writeFiles({ 'package.json': '{ "packageManager": "pnpm@12.0.0" }' });
   await assert.rejects(importPeer('not-installed-pkg', 'thing()'), {
@@ -273,6 +470,7 @@ test('lanAccess(): proxies the site, rewrites site URLs, serves the reload strea
     });
     res.end(
       '<a href="https://example.test/page">x</a><script src="https://example.test:35729/keep"></script>' +
+      '<script>const url = "https:\\/\\/example.test\\/escaped";</script>' +
       `<i>${String(req.headers['x-forwarded-proto'])}</i>`,
     );
   });
@@ -293,11 +491,26 @@ test('lanAccess(): proxies the site, rewrites site URLs, serves the reload strea
     assert.match(body, /href="http:\/\/localhost:3100\/page"/);
     assert.match(body, /https:\/\/example\.test:35729\/keep/, 'URLs with a port stay');
     assert.match(body, /<i>https<\/i>/);
+    assert.match(body, /"http:\\\/\\\/localhost:3100\\\/escaped"/, 'JSON-escaped URLs');
     assert.equal(html.headers.get('content-security-policy'), null);
     assert.doesNotMatch(html.headers.get('set-cookie') ?? '', /secure/i);
 
     const json = await (await fetch(`${proxy}/api`)).json();
     assert.deepEqual(json, { url: 'http://localhost:3100/x', host: 'example.test' });
+
+    /** HTTP/1.0 without a Host header: URLs point to localhost:<port> */
+    const raw = await new Promise<string>((resolve) => {
+      let response = '';
+      const socket: Socket = connect(3100, 'localhost', () => socket.write('GET /api HTTP/1.0\r\n\r\n'));
+      /** the proxy keeps the connection alive: done with the JSON body */
+      socket.on('data', (chunk) => {
+        response += chunk;
+        if (!response.endsWith('}')) return;
+        socket.destroy();
+        resolve(response);
+      });
+    });
+    assert.match(raw, /"url":"http:\/\/localhost:3100\/x"/);
 
     const redirect = await fetch(`${proxy}/redirect`, { redirect: 'manual' });
     assert.equal(redirect.headers.get('location'), 'http://localhost:3100/target');
@@ -312,5 +525,62 @@ test('lanAccess(): proxies the site, rewrites site URLs, serves the reload strea
   } finally {
     await watcher.stop();
     upstream.close();
+  }
+});
+
+/**
+ * Run the CLI in the fixture
+ */
+function cli(args: string[], env: NodeJS.ProcessEnv = {}) {
+  return spawn(process.execPath, [join(root, 'src/cli.ts'), ...args], { cwd: dir, env: { ...process.env, ...env } });
+}
+
+async function getCliResult(...args: string[]) {
+  const child = cli(args);
+  let output = '';
+  child.stdout.on('data', (chunk) => (output += chunk));
+  child.stderr.on('data', (chunk) => (output += chunk));
+  const [code] = await once(child, 'exit');
+  return { code, output };
+}
+
+test('cli: help, usage errors, build', async () => {
+  const help = await getCliResult('-h');
+  assert.equal(help.code, 0);
+  assert.match(help.output, /^Usage: bundler/);
+  for (const args of [['--nope'], ['nope']]) {
+    const { code, output } = await getCliResult(...args);
+    assert.equal(code, 1);
+    assert.match(output, /Usage: bundler/);
+  }
+  assert.deepEqual(await getCliResult('build', '-c', 'missing.mjs'), { code: 1, output: 'No config file found (missing.mjs)\n' });
+
+  writeFiles({ 'throws.config.mjs': "export default () => { throw 'plain string'; };\n" });
+  assert.deepEqual(await getCliResult('build', '-c', 'throws.config.mjs'), { code: 1, output: 'plain string\n' });
+
+  writeFiles({ 'cli.config.mjs': "export default { entries: 'src/lazy.js', outDir: 'dist/cli', esbuild: { logLevel: 'silent' } };\n" });
+  assert.equal((await getCliResult('build', '-c', 'cli.config.mjs')).code, 0);
+  assert.ok(existsSync(join(dir, 'dist/cli/lazy.js')));
+});
+
+test('cli: dev builds for production on exit, exits 1 if that fails', async () => {
+  writeFiles({
+    'dev.config.mjs':
+      "export default ({ mode }) => {\n  if (mode === 'production' && process.env.BUNDLER_TEST_FAIL) throw new Error('fail');\n" +
+      "  return { entries: 'src/lazy.js', outDir: 'dist/cli-dev', esbuild: { logLevel: 'silent' } };\n};\n",
+  });
+  for (const [fail, expected] of [['', 0], ['1', 1]] as const) {
+    rmSync(join(dir, 'dist/cli-dev'), { recursive: true, force: true });
+    const child = cli(['-c', 'dev.config.mjs'], { BUNDLER_TEST_FAIL: fail });
+    for (let i = 0; !existsSync(join(dir, 'dist/cli-dev/lazy.js')); i++) {
+      assert.ok(i < 100, 'no dev build');
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    /** signal handlers are registered right after the first build */
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    child.kill('SIGINT');
+    const [code] = await once(child, 'exit');
+    assert.equal(code, expected);
+    if (!fail) assert.doesNotMatch(read('dist/cli-dev/lazy.js'), /__bundlerLiveReload/);
   }
 });

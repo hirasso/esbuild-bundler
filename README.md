@@ -2,6 +2,7 @@
 
 [![Latest Version on npm](https://img.shields.io/npm/v/@hirasso/esbuild-bundler.svg?color=3ef09d)](https://www.npmjs.com/package/@hirasso/esbuild-bundler)
 [![Test Status](https://img.shields.io/github/actions/workflow/status/hirasso/esbuild-bundler/tests.yml?label=tests&color=3ef09d)](https://github.com/hirasso/esbuild-bundler/actions/workflows/tests.yml)
+[![Test Coverage](https://img.shields.io/badge/coverage-100%25-3ef09d)](https://github.com/hirasso/esbuild-bundler/actions/workflows/tests.yml)
 
 esbuild for sites whose HTML comes from a server (WordPress, Laravel, Kirby, Craft, …): fixed-name bundles, live reload with CSS injection, LAN access for phones. No dev server.
 
@@ -203,7 +204,7 @@ export default defineConfig({
 ## Development
 
 ```sh
-pnpm test       # node:test, fixture in tmp/
+pnpm test       # node:test, fixture in tmp/. Fails below 100% coverage (lines, branches, functions; browser-only code: `node:coverage disable`)
 pnpm typecheck
 pnpm lint       # oxlint + ESLint Stylistic (--fix: lint:fix), on commit via lefthook (once: pnpm exec lefthook install)
 ```
