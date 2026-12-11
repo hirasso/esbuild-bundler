@@ -9,7 +9,7 @@ import { styleText } from 'node:util';
 import { basename, dirname, isAbsolute, matchesGlob, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
-import { existsSync, globSync, readFileSync, rmSync, watch as watchFs, type FSWatcher } from 'node:fs';
+import { existsSync, globSync, readFileSync, rmSync, statSync, watch as watchFs, type FSWatcher } from 'node:fs';
 import { importPeer } from './peer.ts';
 
 import { reloadPath } from './lan.ts';
@@ -126,33 +126,47 @@ function stylesPlugin({ isProduction, plugins }: { isProduction: boolean; plugin
         return { contents: result.css, loader: 'css', resolveDir: dirname(path), watchFiles, watchDirs };
       };
 
-      build.onLoad({ filter: /\.css$/ }, async (args) => {
-        try {
-          const map = isProduction ? false : { inline: true, sourcesContent: true };
-          return await process(readFileSync(args.path, 'utf8'), args.path, map);
-        } catch (error) {
-          return { errors: [{ text: error instanceof Error ? error.message : String(error) }] };
+      /**
+       * esbuild snapshots watched files only after onLoad returns: a change while loading would be lost.
+       * Load again if one changed in the meantime
+       */
+      const load = async (path: string, getResult: () => Promise<esbuild.OnLoadResult>) => {
+        for (let attempt = 1; ; attempt++) {
+          const start = Date.now();
+          try {
+            const result = await getResult();
+            const files = [path, ...(result.watchFiles ?? [])];
+            const isStale = files.some((file) => (statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0) >= start);
+            if (!isStale || attempt === 3) return result;
+          } catch (error) {
+            return { errors: [{ text: error instanceof Error ? error.message : String(error) }] };
+          }
         }
-      });
+      };
 
-      build.onLoad({ filter: /\.scss$/ }, async (args) => {
-        try {
+      build.onLoad({ filter: /\.css$/ }, (args) =>
+        load(args.path, () => {
+          const map = isProduction ? false : { inline: true, sourcesContent: true };
+          return process(readFileSync(args.path, 'utf8'), args.path, map);
+        }),
+      );
+
+      build.onLoad({ filter: /\.scss$/ }, (args) =>
+        load(args.path, async () => {
           const sass = await importPeer<typeof import('sass')>('sass', '`.scss` files');
           const result = sass.compile(args.path, {
             loadPaths: ['node_modules'],
             sourceMap: !isProduction,
             sourceMapIncludeSources: true,
           });
-          return await process(
+          return process(
             result.css,
             args.path,
             result.sourceMap ? { prev: result.sourceMap, inline: true } : false,
             result.loadedUrls.filter((url) => url.protocol === 'file:').map((url) => fileURLToPath(url)),
           );
-        } catch (error) {
-          return { errors: [{ text: error instanceof Error ? error.message : String(error) }] };
-        }
-      });
+        }),
+      );
     },
   };
 }
