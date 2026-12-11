@@ -1,6 +1,6 @@
 {
   "name": "@hirasso/esbuild-bundler",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "esbuild for sites whose HTML comes from a server: fixed-name bundles, live reload with CSS injection, LAN proxy for phones",
   "keywords": [
     "esbuild",
