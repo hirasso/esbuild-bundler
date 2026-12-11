@@ -1,5 +1,11 @@
 # @hirasso/esbuild-bundler
 
+## 0.1.3
+
+### Patch Changes
+
+- 371d68c: Watch output: `⚡ Watching <url>` and `🤳 LAN Access <url>` as aligned columns, no blank line between
+
 ## 0.1.2
 
 ### Patch Changes
