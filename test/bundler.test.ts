@@ -73,25 +73,34 @@ after(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-test('loads a config file, function form gets the mode', async () => {
+test('loads a .mts config file, function form gets the mode', async () => {
   writeFiles({
-    'bundler.config.mjs': "export default ({ mode }) => ({ entries: 'src/main.js', outDir: mode });\n",
+    'bundler.config.mts': "export default ({ mode }) => ({ entries: 'src/main.js', outDir: mode });\n",
   });
   assert.equal((await loadConfig('production')).outDir, 'production');
-  rmSync(join(dir, 'bundler.config.mjs'));
+  rmSync(join(dir, 'bundler.config.mts'));
+});
+
+test('explains TypeScript syntax Node cannot strip, rethrows other import errors', async () => {
+  writeFiles({ 'enum.config.ts': "enum Dir { Out = 'out' }\nexport default { entries: 'src/main.js', outDir: Dir.Out };\n" });
+  await assert.rejects(loadConfig('production', 'enum.config.ts'), /enum is not supported[\s\S]*Node only strips types/);
+  writeFiles({ 'broken.config.ts': "throw new Error('broken');\n" });
+  await assert.rejects(loadConfig('production', 'broken.config.ts'), /^Error: broken$/);
+  rmSync(join(dir, 'enum.config.ts'));
+  rmSync(join(dir, 'broken.config.ts'));
 });
 
 test('loads .env, set variables win', async () => {
   writeFiles({
     '.env': 'BUNDLER_TEST_A=file\nBUNDLER_TEST_B=file\n',
-    'env.config.mjs': "export default { entries: 'src/main.js', outDir: process.env.BUNDLER_TEST_A + process.env.BUNDLER_TEST_B };\n",
+    'env.config.ts': "export default { entries: 'src/main.js', outDir: process.env.BUNDLER_TEST_A + process.env.BUNDLER_TEST_B };\n",
   });
   process.env.BUNDLER_TEST_A = 'env-';
-  assert.equal((await loadConfig('production', 'env.config.mjs')).outDir, 'env-file');
+  assert.equal((await loadConfig('production', 'env.config.ts')).outDir, 'env-file');
   delete process.env.BUNDLER_TEST_A;
   delete process.env.BUNDLER_TEST_B;
   rmSync(join(dir, '.env'));
-  rmSync(join(dir, 'env.config.mjs'));
+  rmSync(join(dir, 'env.config.ts'));
 });
 
 test('loads a .ts config file', async () => {
@@ -106,7 +115,8 @@ test('defineConfig returns the config, loadConfig without a config file throws',
   const config = { entries: 'src/main.js', outDir: 'x' };
   assert.equal(defineConfig(config), config);
   await assert.rejects(loadConfig('production'), /No config file found \(bundler\.config\.ts, /);
-  await assert.rejects(loadConfig('production', 'missing.mjs'), /No config file found \(missing\.mjs\)/);
+  await assert.rejects(loadConfig('production', 'missing.ts'), /No config file found \(missing\.ts\)/);
+  await assert.rejects(loadConfig('production', 'bundler.config.mjs'), /Config file must be \.ts or \.mts: bundler\.config\.mjs/);
 });
 
 test('getBuildOptions: no entries, extra esbuild plugins go last', () => {
@@ -631,13 +641,13 @@ test('cli: help, usage errors, build', async () => {
     assert.equal(code, 1);
     assert.match(output, /Usage: bundler/);
   }
-  assert.deepEqual(await getCliResult('build', '-c', 'missing.mjs'), { code: 1, output: 'No config file found (missing.mjs)\n' });
+  assert.deepEqual(await getCliResult('build', '-c', 'missing.ts'), { code: 1, output: 'No config file found (missing.ts)\n' });
 
-  writeFiles({ 'throws.config.mjs': "export default () => { throw 'plain string'; };\n" });
-  assert.deepEqual(await getCliResult('build', '-c', 'throws.config.mjs'), { code: 1, output: 'plain string\n' });
+  writeFiles({ 'throws.config.ts': "export default () => { throw 'plain string'; };\n" });
+  assert.deepEqual(await getCliResult('build', '-c', 'throws.config.ts'), { code: 1, output: 'plain string\n' });
 
-  writeFiles({ 'cli.config.mjs': "export default { entries: 'src/lazy.js', outDir: 'dist/cli', esbuild: { logLevel: 'silent' } };\n" });
-  assert.equal((await getCliResult('build', '-c', 'cli.config.mjs')).code, 0);
+  writeFiles({ 'cli.config.ts': "export default { entries: 'src/lazy.js', outDir: 'dist/cli', esbuild: { logLevel: 'silent' } };\n" });
+  assert.equal((await getCliResult('build', '-c', 'cli.config.ts')).code, 0);
   assert.ok(existsSync(join(dir, 'dist/cli/lazy.js')));
 });
 
@@ -647,8 +657,8 @@ test('cli: dev builds for production on exit, exits 1 if that fails', async () =
     "  if (mode === 'production' && process.env.BUNDLER_TEST_FAIL === 'kill') process.kill(process.pid, 'SIGKILL');\n" +
     "  return { entries: 'src/lazy.js', outDir: 'dist/cli-dev', esbuild: { logLevel: 'silent' } };\n};\n";
   /** default config file for the passing run, to cover both ways of finding the config */
-  writeFiles({ 'bundler.config.mjs': config, 'dev.config.mjs': config });
-  for (const [fail, args, expected] of [['', [], 0], ['throw', ['-c', 'dev.config.mjs'], 1], ['kill', ['-c', 'dev.config.mjs'], 1]] as const) {
+  writeFiles({ 'bundler.config.ts': config, 'dev.config.ts': config });
+  for (const [fail, args, expected] of [['', [], 0], ['throw', ['-c', 'dev.config.ts'], 1], ['kill', ['-c', 'dev.config.ts'], 1]] as const) {
     rmSync(join(dir, 'dist/cli-dev'), { recursive: true, force: true });
     const child = cli([...args], { BUNDLER_TEST_FAIL: fail });
     for (let i = 0; !existsSync(join(dir, 'dist/cli-dev/lazy.js')); i++) {
@@ -663,5 +673,5 @@ test('cli: dev builds for production on exit, exits 1 if that fails', async () =
     assert.equal(code, expected);
     if (!fail) assert.doesNotMatch(read('dist/cli-dev/lazy.js'), /__bundlerLiveReload/);
   }
-  rmSync(join(dir, 'bundler.config.mjs'));
+  rmSync(join(dir, 'bundler.config.ts'));
 });

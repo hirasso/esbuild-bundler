@@ -8,7 +8,7 @@ import { resolveToEsbuildTarget } from 'esbuild-plugin-browserslist';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { parseEnv, styleText } from 'node:util';
-import { basename, dirname, isAbsolute, join, matchesGlob, relative, resolve, sep } from 'node:path';
+import { basename, dirname, extname, isAbsolute, join, matchesGlob, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 import {
@@ -86,7 +86,8 @@ export function defineConfig<T extends UserConfigExport>(config: T): T {
   return config;
 }
 
-export const configFiles = ['bundler.config.ts', 'bundler.config.mjs', 'bundler.config.js'];
+/** `.mts` is ESM even in packages without `"type": "module"` */
+export const configFiles = ['bundler.config.ts', 'bundler.config.mts'];
 
 /**
  * Load `.env` from the cwd into `process.env`. Variables already set win, like in Vite
@@ -103,9 +104,13 @@ function loadEnvFile() {
  */
 export async function loadConfig(mode: Mode, file?: string): Promise<UserConfig> {
   loadEnvFile();
+  if (file && !['.ts', '.mts'].includes(extname(file))) throw new Error(`Config file must be .ts or .mts: ${file}`);
   const path = file ? resolve(file) : configFiles.map((name) => resolve(name)).find((path) => existsSync(path));
   if (!path || !existsSync(path)) throw new Error(`No config file found (${file ?? configFiles.join(', ')})`);
-  const { default: config }: { default: UserConfigExport } = await import(pathToFileURL(path).href);
+  const { default: config }: { default: UserConfigExport } = await import(pathToFileURL(path).href).catch((error) => {
+    if (error.code !== 'ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX') throw error;
+    throw new Error(`${error.message}\nNode only strips types: no enums, namespaces or parameter properties`, { cause: error });
+  });
   return typeof config === 'function' ? config({ mode }) : config;
 }
 
