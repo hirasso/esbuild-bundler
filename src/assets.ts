@@ -1,6 +1,8 @@
-import { copyFileSync, globSync, mkdirSync, statSync } from 'node:fs';
+import { copyFileSync, globSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
+import type { FaviconOptions } from 'favilib';
 import type { BundlerPlugin } from './index.ts';
+import { importPeer } from './peer.ts';
 
 export type CopyTarget = {
   /** file, folder (copies its contents) or glob, e.g. `node_modules/lazysizes/**\/*.js` */
@@ -36,6 +38,49 @@ export function copy(targets: CopyTarget[]): BundlerPlugin {
           const target = join(outDir, dest, relative(base, file));
           mkdirSync(dirname(target), { recursive: true });
           copyFileSync(file, target);
+        }
+      }
+    },
+  };
+}
+
+export type FaviconsOptions = {
+  /** source image, e.g. an svg */
+  src: string;
+  name: string;
+  /** default: `name` */
+  shortName?: string;
+  /** folder in `outDir` (default `favicons`) */
+  dest?: string;
+  /** another folder for `favicon.ico`, e.g. the web root */
+  ico?: string;
+  /** passed to favilib */
+  favilib?: Partial<Omit<FaviconOptions, 'name' | 'short_name'>>;
+};
+
+/**
+ * Favicons and a webmanifest via favilib, once per run
+ */
+export function favicons({ src, name, shortName, dest = 'favicons', ico, favilib = {} }: FaviconsOptions): BundlerPlugin {
+  return {
+    name: 'bundler:favicons',
+    async setup(build) {
+      const { default: generate } = await importPeer<typeof import('favilib')>('favilib', 'favicons()');
+      const { images, files } = await generate(src, {
+        name_localized: undefined,
+        short_name_localized: undefined,
+        manifestRelativePaths: true,
+        ...favilib,
+        name,
+        short_name: shortName ?? name,
+      });
+      const dir = join(build.initialOptions.outdir ?? '.', dest);
+      mkdirSync(dir, { recursive: true });
+      for (const file of [...images, ...files]) {
+        writeFileSync(join(dir, file.name), file.contents);
+        if (ico && file.name === 'favicon.ico') {
+          mkdirSync(ico, { recursive: true });
+          writeFileSync(join(ico, file.name), file.contents);
         }
       }
     },

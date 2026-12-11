@@ -18,8 +18,15 @@ function getInstallCommand(packages: string[]) {
   ].find(([, lockfile]) => existsSync(lockfile))?.[0];
   const commands: Record<string, string> = { pnpm: 'pnpm add -D', yarn: 'yarn add -D', bun: 'bun add -d' };
   const add = commands[manager ?? ''] ?? 'npm install -D';
-  /** else pnpm stops on the build script of sass' unused optional @parcel/watcher */
-  const flags = manager === 'pnpm' && packages.includes('sass') ? " --allow-build='!@parcel/watcher'" : '';
+  /** else pnpm stops on build scripts: sass' unused optional @parcel/watcher, favilib's sharp */
+  const builds = { sass: "'!@parcel/watcher'", favilib: 'sharp' };
+  const flags =
+    manager === 'pnpm'
+      ? Object.entries(builds)
+          .filter(([name]) => packages.includes(name))
+          .map(([, build]) => ` --allow-build=${build}`)
+          .join('')
+      : '';
   return `${add} ${packages.join(' ')}${flags}`;
 }
 

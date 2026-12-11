@@ -18,6 +18,7 @@ Optional features need their own packages. Missing ones stop the build with the 
 | --- | --- |
 | `.scss` files (automatic) | `sass` (pnpm: add `--allow-build='!@parcel/watcher'`, unused) |
 | `tailwind()` | `tailwindcss @tailwindcss/postcss` |
+| `favicons()` | `favilib` (pnpm: add `--allow-build=sharp`) |
 
 ## Usage
 
@@ -27,7 +28,7 @@ bundler build    # build once, minified
 bundler --config path/to/bundler.config.mjs
 ```
 
-Config: `bundler.config.ts`, `bundler.config.mjs` or `bundler.config.js` in the cwd.
+Config: `bundler.config.ts`, `bundler.config.mjs` or `bundler.config.js` in the cwd. `.env` in the cwd is loaded into `process.env` first; variables already set win.
 
 ```js
 import { defineConfig, tailwind } from '@hirasso/esbuild-bundler';
@@ -53,7 +54,7 @@ export default defineConfig({
 | `refresh` | | globs that reload the browser on change, e.g. `'**/*.php'` (`node_modules`, `vendor`, `outDir` ignored) |
 | `url` | | site URL: printed on start, proxied by `lanAccess()` |
 | `reloadPort` | random | live reload server port. With `url`, the page connects to `<url protocol + host>:<reloadPort>` |
-| `plugins` | | `tailwind()`, `lanAccess()`, `copy()`, esbuild plugins |
+| `plugins` | | `tailwind()`, `lanAccess()`, `copy()`, `favicons()`, esbuild plugins |
 | `esbuild` | | extra esbuild options, merged last (`loader` and `define` are merged) |
 
 `esm` output is loaded as a module: `<script type="module">`, in WordPress `wp_enqueue_script_module()`.
@@ -93,6 +94,28 @@ copy([
 ```
 
 `src`: folder, file or glob. `dest`: folder in `outDir`. A `src` without matches stops the build.
+
+### `favicons(options)`
+
+Favicons and a webmanifest via [favilib](https://github.com/withpwa/favilib), once per run.
+
+```js
+favicons({
+  src: process.env.APP_ICON,
+  name: process.env.APP_NAME,
+  shortName: process.env.APP_NAME_SHORT,
+  ico: 'web',
+});
+```
+
+| Option | Default | |
+| --- | --- | --- |
+| `src` | | source image, e.g. an svg |
+| `name` | | app name in the webmanifest |
+| `shortName` | `name` | |
+| `dest` | `favicons` | folder in `outDir` |
+| `ico` | | another folder for `favicon.ico`, e.g. the web root |
+| `favilib` | | more favilib options (`themes`, `background`, `icons`, …) |
 
 ### Your own
 

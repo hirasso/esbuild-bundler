@@ -7,7 +7,7 @@ import browserslist from 'browserslist';
 import { resolveToEsbuildTarget } from 'esbuild-plugin-browserslist';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { styleText } from 'node:util';
+import { parseEnv, styleText } from 'node:util';
 import { basename, dirname, isAbsolute, matchesGlob, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
@@ -18,8 +18,8 @@ import { reloadPath } from './lan.ts';
 
 export { lanAccess } from './lan.ts';
 export type { LanAccessOptions } from './lan.ts';
-export { copy } from './assets.ts';
-export type { CopyTarget } from './assets.ts';
+export { copy, favicons } from './assets.ts';
+export type { CopyTarget, FaviconsOptions } from './assets.ts';
 
 export type Mode = 'development' | 'production';
 
@@ -60,7 +60,7 @@ export type UserConfig = {
   url?: string;
   /** live reload server port (default: random free one). With `url`: reached at `<url host>:<reloadPort>` */
   reloadPort?: number;
-  /** `tailwind()`, `lanAccess()`, `copy()`, esbuild plugins (e.g. project build steps) */
+  /** `tailwind()`, `lanAccess()`, `copy()`, `favicons()`, esbuild plugins (e.g. project build steps) */
   plugins?: BundlerPlugin[];
   /** extra esbuild options, merged last */
   esbuild?: esbuild.BuildOptions;
@@ -79,9 +79,20 @@ export function defineConfig<T extends UserConfigExport>(config: T): T {
 export const configFiles = ['bundler.config.ts', 'bundler.config.mjs', 'bundler.config.js'];
 
 /**
- * Load the config file (default: first of `configFiles` in the cwd) and resolve it for `mode`
+ * Load `.env` from the cwd into `process.env`. Variables already set win, like in Vite
+ */
+function loadEnvFile() {
+  if (!existsSync('.env')) return;
+  for (const [key, value] of Object.entries(parseEnv(readFileSync('.env', 'utf8')))) {
+    process.env[key] ??= value;
+  }
+}
+
+/**
+ * Load `.env` and the config file (default: first of `configFiles` in the cwd), resolve it for `mode`
  */
 export async function loadConfig(mode: Mode, file?: string): Promise<UserConfig> {
+  loadEnvFile();
   const path = file ? resolve(file) : configFiles.map((name) => resolve(name)).find((path) => existsSync(path));
   if (!path || !existsSync(path)) throw new Error(`No config file found (${file ?? configFiles.join(', ')})`);
   const { default: config }: { default: UserConfigExport } = await import(pathToFileURL(path).href);

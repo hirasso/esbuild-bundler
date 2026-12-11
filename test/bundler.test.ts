@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { build, copy, lanAccess, loadConfig, tailwind, watch } from '../src/index.ts';
+import { build, copy, favicons, lanAccess, loadConfig, tailwind, watch } from '../src/index.ts';
 import { importPeer } from '../src/peer.ts';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -53,6 +53,19 @@ test('loads a config file, function form gets the mode', async () => {
   });
   assert.equal((await loadConfig('production')).outDir, 'production');
   rmSync(join(dir, 'bundler.config.mjs'));
+});
+
+test('loads .env, set variables win', async () => {
+  writeFiles({
+    '.env': 'BUNDLER_TEST_A=file\nBUNDLER_TEST_B=file\n',
+    'env.config.mjs': "export default { entries: 'src/main.js', outDir: process.env.BUNDLER_TEST_A + process.env.BUNDLER_TEST_B };\n",
+  });
+  process.env.BUNDLER_TEST_A = 'env-';
+  assert.equal((await loadConfig('production', 'env.config.mjs')).outDir, 'env-file');
+  delete process.env.BUNDLER_TEST_A;
+  delete process.env.BUNDLER_TEST_B;
+  rmSync(join(dir, '.env'));
+  rmSync(join(dir, 'env.config.mjs'));
 });
 
 test('loads a .ts config file', async () => {
@@ -218,6 +231,21 @@ test('copy(): folders, files and globs below their base', async () => {
     build({ entries: 'src/main.js', outDir: 'dist/copy', plugins: [copy([{ src: 'nope/*', dest: '.' }])], esbuild: { logLevel: 'silent' } }),
     /nothing found for nope/,
   );
+});
+
+test('favicons(): icons, manifest, favicon.ico in another folder', async () => {
+  writeFiles({
+    'icon.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="red"/></svg>',
+  });
+  await build({
+    entries: 'src/main.js',
+    outDir: 'dist/fav',
+    plugins: [favicons({ src: 'icon.svg', name: 'Test Site', shortName: 'TS', ico: 'public' })],
+    esbuild: { logLevel: 'silent' },
+  });
+  assert.ok(existsSync(join(dir, 'dist/fav/favicons/apple-touch-icon-180x180.png')));
+  assert.ok(existsSync(join(dir, 'public/favicon.ico')));
+  assert.equal(JSON.parse(read('dist/fav/favicons/manifest.webmanifest')).short_name, 'TS');
 });
 
 test('missing peer: install hint for the project\'s package manager', async () => {
