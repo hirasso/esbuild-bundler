@@ -53,7 +53,7 @@ export default defineConfig({
 | `refresh` | | globs that reload the browser on change, e.g. `'**/*.php'` (`node_modules`, `vendor`, `outDir` ignored) |
 | `url` | | site URL: printed on start, proxied by `lanAccess()` |
 | `reloadPort` | random | live reload server port. With `url`, the page connects to `<url protocol + host>:<reloadPort>` |
-| `plugins` | | `tailwind()`, `lanAccess()`, esbuild plugins |
+| `plugins` | | `tailwind()`, `lanAccess()`, `copy()`, esbuild plugins |
 | `esbuild` | | extra esbuild options, merged last (`loader` and `define` are merged) |
 
 `esm` output is loaded as a module: `<script type="module">`, in WordPress `wp_enqueue_script_module()`.
@@ -77,22 +77,39 @@ Makes `url` reachable from phones and other devices on the LAN in watch mode, vi
 | `lanIp` | detected | host LAN IP for the phone URL (wrong inside containers: pass it in) |
 | `publicPort` | | host port mapped to `port`, for the printed URLs (Docker) |
 
+### `copy(targets)`
+
+Copies files into `outDir`, once per run (after `emptyOutDir`; not on changes in watch mode). Symlinks are followed (pnpm).
+
+```js
+copy([
+  /** a folder: its contents */
+  { src: 'resources/static', dest: 'static' },
+  /** a glob: paths below its static part are kept, here `static/lazysizes/plugins/…` */
+  { src: 'node_modules/lazysizes/**/*.js', dest: 'static/lazysizes' },
+  /** a file */
+  { src: 'resources/robots.txt', dest: '.' },
+]);
+```
+
+`src`: folder, file or glob. `dest`: folder in `outDir`. A `src` without matches stops the build.
+
 ### Your own
 
 Plain esbuild plugins. `setup` runs once per run, so one-off steps go there; `onStart`/`onEnd` run on every rebuild.
 
 ```js
-import { cpSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 
 /** @type {import('esbuild').Plugin} */
-const copyStatic = {
-  name: 'copy-static',
+const buildInfo = {
+  name: 'build-info',
   setup() {
-    cpSync('resources/static', 'assets/static', { recursive: true });
+    writeFileSync('assets/dist/build.txt', new Date().toISOString());
   },
 };
 
-export default defineConfig({ /* … */ plugins: [copyStatic] });
+export default defineConfig({ /* … */ plugins: [buildInfo] });
 ```
 
 Bundler hooks, besides `setup`: `postcss()` returns postcss plugins (run before postcss-preset-env), `devServer({ url, addReloadClient })` starts a server in watch mode, e.g. a proxy (returns `{ stop() }`). Pages it serves get live reload from `/__bundler/reload`: route that to `addReloadClient(req, res)`.

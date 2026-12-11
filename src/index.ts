@@ -18,6 +18,8 @@ import { reloadPath } from './lan.ts';
 
 export { lanAccess } from './lan.ts';
 export type { LanAccessOptions } from './lan.ts';
+export { copy } from './assets.ts';
+export type { CopyTarget } from './assets.ts';
 
 export type Mode = 'development' | 'production';
 
@@ -58,7 +60,7 @@ export type UserConfig = {
   url?: string;
   /** live reload server port (default: random free one). With `url`: reached at `<url host>:<reloadPort>` */
   reloadPort?: number;
-  /** `tailwind()`, `lanAccess()`, esbuild plugins (e.g. project build steps) */
+  /** `tailwind()`, `lanAccess()`, `copy()`, esbuild plugins (e.g. project build steps) */
   plugins?: BundlerPlugin[];
   /** extra esbuild options, merged last */
   esbuild?: esbuild.BuildOptions;

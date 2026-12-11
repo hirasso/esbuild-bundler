@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { build, lanAccess, loadConfig, tailwind, watch } from '../src/index.ts';
+import { build, copy, lanAccess, loadConfig, tailwind, watch } from '../src/index.ts';
 import { importPeer } from '../src/peer.ts';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -188,6 +188,36 @@ test('watch: fixing a broken sass partial rebuilds', async () => {
   } finally {
     await watcher.stop();
   }
+});
+
+test('copy(): folders, files and globs below their base', async () => {
+  writeFiles({
+    'static/logo.svg': '<svg/>',
+    'static/sub/a.txt': 'a',
+    'vendor-lib/lib.js': '1',
+    'vendor-lib/plugins/p/p.js': '2',
+    'vendor-lib/README.md': 'x',
+  });
+  await build({
+    entries: 'src/main.js',
+    outDir: 'dist/copy',
+    plugins: [
+      copy([
+        { src: 'static', dest: 'static' },
+        { src: 'vendor-lib/**/*.js', dest: 'static/lib' },
+        { src: 'static/logo.svg', dest: '.' },
+      ]),
+    ],
+    esbuild: { logLevel: 'silent' },
+  });
+  for (const file of ['static/logo.svg', 'static/sub/a.txt', 'static/lib/lib.js', 'static/lib/plugins/p/p.js', 'logo.svg']) {
+    assert.ok(existsSync(join(dir, 'dist/copy', file)), file);
+  }
+  assert.ok(!existsSync(join(dir, 'dist/copy/static/lib/README.md')));
+  await assert.rejects(
+    build({ entries: 'src/main.js', outDir: 'dist/copy', plugins: [copy([{ src: 'nope/*', dest: '.' }])], esbuild: { logLevel: 'silent' } }),
+    /nothing found for nope/,
+  );
 });
 
 test('missing peer: install hint for the project\'s package manager', async () => {
