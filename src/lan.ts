@@ -145,8 +145,7 @@ async function startProxy(url: string, options: LanAccessOptions, addReloadClien
   const qrCode = shownLanIp ? ['', ...renderUnicodeCompact(lanUrl, { border: 1 }).trimEnd().split('\n')] : [];
   console.log(
     [
-      '',
-      `🤳 LAN access: ${styleText('cyan', lanUrl)}`,
+      `🤳 LAN Access   ${styleText('cyan', lanUrl)}`,
       ...qrCode,
     ].join('\n'),
   );
