@@ -32,6 +32,7 @@
   "scripts": {
     "typecheck": "tsc",
     "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "demo": "cd demo && node ../src/cli.ts",
     "test": "node --test --experimental-test-coverage --test-coverage-include='src/**' --test-coverage-lines=100 --test-coverage-branches=100 --test-coverage-functions=100",
     "lint": "oxlint",
     "lint:fix": "oxlint --fix",

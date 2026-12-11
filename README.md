@@ -208,4 +208,5 @@ pnpm test       # node:test, fixture in tmp/. Fails below 100% coverage (lines, 
 pnpm typecheck
 pnpm lint       # oxlint + ESLint Stylistic (--fix: lint:fix), on commit via lefthook (once: pnpm exec lefthook install)
 pnpm fallow     # dead code, duplication, complexity (https://fallow.tools)
+pnpm demo       # watch mode on demo/, to see the CLI output (demo/README.md)
 ```

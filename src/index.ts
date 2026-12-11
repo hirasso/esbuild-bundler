@@ -359,6 +359,16 @@ function watchGlobs(patterns: string[], outDir: string, onChange: (file: string)
 }
 
 /**
+ * Get the icon and message for a successful watch build
+ */
+function getBuildLog(changed: string[], duration: string, isFirstBuild: boolean, isCssOnly: boolean) {
+  if (isFirstBuild) return [styleText('green', '✓'), `built in ${duration}, watching for changes…`] as const;
+  if (!changed.length) return [styleText('dim', '✓'), `no changes ${duration}`] as const;
+  const action = styleText('dim', `(${isCssOnly ? 'css injected' : 'reload'})`);
+  return [styleText('green', '✓'), `${changed.join(', ')} ${duration} ${action}`] as const;
+}
+
+/**
  * Watch mode: dev builds, live reload (CSS injection if only stylesheets changed), dev servers from plugins
  */
 export async function watch(config: UserConfig) {
@@ -398,6 +408,17 @@ export async function watch(config: UserConfig) {
     console.log(`${styleText('dim', time)} ${icon} ${message}`);
   };
 
+  /** non-map outputs whose content changed since the last build */
+  const getChangedOutputs = (metafile: esbuild.Metafile) =>
+    Object.keys(metafile.outputs)
+      .filter((file) => !file.endsWith('.map'))
+      .filter((file) => {
+        const hash = createHash('md5').update(readFileSync(file)).digest('hex');
+        const isChanged = outputHashes.get(file) !== hash;
+        outputHashes.set(file, hash);
+        return isChanged;
+      });
+
   const reloadPlugin: esbuild.Plugin = {
     name: 'bundler:reload',
     setup(build) {
@@ -415,31 +436,12 @@ export async function watch(config: UserConfig) {
           log(styleText('red', '✘'), `build failed ${duration}`);
           return;
         }
-        const changed = Object.keys(result.metafile.outputs)
-          .filter((file) => !file.endsWith('.map'))
-          .filter((file) => {
-            const hash = createHash('md5').update(readFileSync(file)).digest('hex');
-            const isChanged = outputHashes.get(file) !== hash;
-            outputHashes.set(file, hash);
-            return isChanged;
-          });
+        const changed = getChangedOutputs(result.metafile).map((file) => basename(file));
         const isCssOnly = changed.every((file) => file.endsWith('.css'));
-        if (wasFirstBuild) {
-          log(styleText('green', '✓'), `built in ${duration}, watching for changes…`);
-        } else if (refreshing) {
-          /** logged by the `refresh` watcher */
-        } else if (!changed.length) {
-          log(styleText('dim', '✓'), `no changes ${duration}`);
-        } else {
-          const files = changed.map((file) => basename(file)).join(', ');
-          log(styleText('green', '✓'), `${files} ${duration} ${styleText('dim', `(${isCssOnly ? 'css injected' : 'reload'})`)}`);
-        }
-        if (refreshing || !changed.length) return;
-        if (isCssOnly) {
-          notifyBrowsers(changed.map((file) => basename(file)));
-        } else {
-          notifyBrowsers();
-        }
+        /** `refresh` rebuilds: the watcher logs and reloads */
+        if (refreshing) return;
+        log(...getBuildLog(changed, duration, wasFirstBuild, isCssOnly));
+        if (changed.length) notifyBrowsers(isCssOnly ? changed : undefined);
       });
     },
   };
