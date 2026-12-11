@@ -1,5 +1,15 @@
 # @hirasso/esbuild-bundler
 
+## 0.1.2
+
+### Patch Changes
+
+- 3efe461: `lanAccess()`: derive `X-Forwarded-Proto` from the site URL instead of always sending `https`
+- 6addfa3: `lanAccess()`: drop the redundant `local` URL from the watch output (the site URL already works on the host), show the LAN URL unindented as `🤳 LAN access: <url>`; site and LAN URL both cyan
+- 8326051: Optimize performance: `refresh` watches only the glob bases and never descends into `node_modules`, `vendor`, `.git` or `outDir` (Linux/DDEV start 12s → 2s); `favicons()` generates in parallel with the first build
+- 9443700: Config files must be `.ts` or `.mts` (default: `bundler.config.ts` or `bundler.config.mts`, also for `--config`). TypeScript syntax Node can't strip (enums, namespaces) gets an explanatory error
+- 86c58a4: Tidier watch output: spaced-out LAN block and QR code, own log lines (time, changed files, duration, css injected/reload) instead of esbuild's `[watch]` lines, "Production build" label on exit (replaces the `^C` echo)
+
 ## 0.1.1
 
 ### Patch Changes
