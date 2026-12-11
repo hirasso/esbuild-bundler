@@ -6,7 +6,7 @@ import { resolveToEsbuildTarget } from 'esbuild-plugin-browserslist';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { styleText } from 'node:util';
-import { basename, dirname, isAbsolute, matchesGlob, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, matchesGlob, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 import { existsSync, globSync, readFileSync, rmSync, statSync, watch as watchFs, type FSWatcher } from 'node:fs';
@@ -110,6 +110,9 @@ function stylesPlugin({ isProduction, plugins }: { isProduction: boolean; plugin
         postcssPresetEnv(),
       ]);
 
+      const outDir = resolve(build.initialOptions.outdir ?? '.');
+      const isOutput = (path: string) => path === outDir || path.startsWith(`${outDir}${sep}`);
+
       const process = async (
         css: string,
         path: string,
@@ -117,11 +120,14 @@ function stylesPlugin({ isProduction, plugins }: { isProduction: boolean; plugin
         watchFiles: string[] = [],
       ): Promise<esbuild.OnLoadResult> => {
         const result = await processor.process(css, { from: path, to: path, map });
-        /** Tailwind's `@source` files: esbuild then rebuilds on template changes, new files included */
+        /**
+         * Tailwind's `@source` files: esbuild then rebuilds on template changes, new files included.
+         * Not the build output (Tailwind scans it unless gitignored): each rebuild would trigger the next
+         */
         const watchDirs = [];
         for (const message of result.messages) {
-          if (message.type === 'dependency') watchFiles.push(message.file);
-          if (message.type === 'dir-dependency') watchDirs.push(message.dir);
+          if (message.type === 'dependency' && !isOutput(message.file)) watchFiles.push(message.file);
+          if (message.type === 'dir-dependency' && !isOutput(message.dir)) watchDirs.push(message.dir);
         }
         return { contents: result.css, loader: 'css', resolveDir: dirname(path), watchFiles, watchDirs };
       };
@@ -321,6 +327,7 @@ export async function watch(config: UserConfig) {
     name: 'bundler:reload',
     setup(build) {
       build.initialOptions.metafile = true;
+      build.onStart(() => { console.error("DBG start", Date.now() % 100000); });
       build.onEnd((result) => {
         onFirstBuild(undefined);
         if (result.errors.length || !result.metafile) return;
