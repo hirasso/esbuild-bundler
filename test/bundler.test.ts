@@ -9,7 +9,7 @@ import os from 'node:os';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { syncBuiltinESMExports } from 'node:module';
-import type { OnLoadArgs, OnLoadResult, PluginBuild } from 'esbuild';
+import type { BuildResult, OnLoadArgs, OnLoadResult, PluginBuild } from 'esbuild';
 import {
   build,
   copy,
@@ -315,7 +315,7 @@ test('watch: fixing a broken sass partial rebuilds', async () => {
 });
 
 test('watch: reloadPort with url, refresh despite build errors, stop ends reload streams', async () => {
-  writeFiles({ 'src/refresh.js': 'console.log(1);\n' });
+  writeFiles({ 'src/refresh.js': 'console.log(1);\n', 'src/theme.json': '{}' });
   const reloadPort = await getClosedPort();
   const log = mock.method(console, 'log', () => {});
   const watcher = await watch({
@@ -323,7 +323,7 @@ test('watch: reloadPort with url, refresh despite build errors, stop ends reload
     outDir: 'dist/refresh',
     url: 'https://example.test',
     reloadPort,
-    refresh: '*.php',
+    refresh: ['*.php', 'src/theme.json', 'missing/**'],
     esbuild: { logLevel: 'silent' },
   });
   log.mock.restore();
@@ -334,6 +334,8 @@ test('watch: reloadPort with url, refresh despite build errors, stop ends reload
     writeFiles({ 'src/refresh.js': 'console.log(;\n' });
     await new Promise((resolve) => setTimeout(resolve, 300));
     writeFiles({ 'page.php': '<?php' });
+    assert.equal(await sse.waitFor(/^reload/), 'reload ');
+    writeFiles({ 'src/theme.json': '{ "a": 1 }' });
     assert.equal(await sse.waitFor(/^reload/), 'reload ');
   } finally {
     await watcher.stop();
@@ -398,6 +400,15 @@ test('favicons(): icons, manifest, favicon.ico in another folder', async () => {
   assert.ok(existsSync(join(dir, 'dist/fav/favicons/apple-touch-icon-180x180.png')));
   assert.ok(existsSync(join(dir, 'public/favicon.ico')));
   assert.equal(JSON.parse(read('dist/fav/favicons/manifest.webmanifest')).short_name, 'TS');
+  await assert.rejects(
+    build({
+      entries: 'src/main.js',
+      outDir: 'dist/fav',
+      plugins: [favicons({ src: 'missing.svg', name: 'Test Site' })],
+      esbuild: { logLevel: 'silent' },
+    }),
+    /missing\.svg/,
+  );
 });
 
 test('copy() and favicons() write to the cwd without outdir', async () => {
@@ -405,11 +416,16 @@ test('copy() and favicons() write to the cwd without outdir', async () => {
     'static/logo.svg': '<svg/>',
     'icon.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64"/></svg>',
   });
-  const fakeBuild = { initialOptions: {} } as PluginBuild;
+  const onEnd: Parameters<PluginBuild['onEnd']>[0][] = [];
+  const fakeBuild = { initialOptions: {}, onEnd: (callback) => onEnd.push(callback) } as Partial<PluginBuild> as PluginBuild;
   await copy([{ src: 'static/logo.svg', dest: 'copied' }]).setup!(fakeBuild);
   assert.ok(existsSync(join(dir, 'copied/logo.svg')));
   await favicons({ src: 'icon.svg', name: 'Site', dest: 'fav-cwd' }).setup!(fakeBuild);
+  const result = {} as BuildResult;
+  await onEnd[0]!(result);
   assert.equal(JSON.parse(read('fav-cwd/manifest.webmanifest')).short_name, 'Site');
+  /** rebuilds don't wait */
+  await onEnd[0]!(result);
 });
 
 test('missing peer: install hint from lockfiles, else npm', async () => {

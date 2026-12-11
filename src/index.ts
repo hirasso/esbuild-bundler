@@ -8,11 +8,21 @@ import { resolveToEsbuildTarget } from 'esbuild-plugin-browserslist';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { parseEnv, styleText } from 'node:util';
-import { basename, dirname, isAbsolute, matchesGlob, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, matchesGlob, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
-import { existsSync, globSync, readFileSync, rmSync, statSync, watch as watchFs, type FSWatcher } from 'node:fs';
+import {
+  existsSync,
+  globSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  watch as watchFs,
+  type FSWatcher,
+} from 'node:fs';
 import { importPeer } from './peer.ts';
+import { getBase } from './assets.ts';
 
 import { reloadPath } from './lan.ts';
 
@@ -313,6 +323,41 @@ async function startReloadServer(port: number, addReloadClient: DevServerEnv['ad
   return server;
 }
 
+/** never descended into by `refresh` watchers */
+const ignoredDirs = ['node_modules', 'vendor', '.git'];
+
+/**
+ * Watch the files matching `patterns`, outside of `ignoredDirs` and `outDir`.
+ * Only the glob bases, and ignored folders not even at start: on Linux, Node walks every subfolder
+ */
+function watchGlobs(patterns: string[], outDir: string, onChange: () => void) {
+  const isInside = (path: string, dir: string) => !relative(dir, path).startsWith('..');
+  const isSkipped = (path: string) =>
+    path.split(sep).some((segment) => ignoredDirs.includes(segment)) || (outDir !== '' && isInside(path, outDir));
+  /** folders: a file's base is its folder */
+  const bases = [...new Set(patterns.map((pattern) => getBase(pattern) || '.'))]
+    .filter((base) => existsSync(base))
+    .filter((base, _i, all) => !all.some((other) => other !== base && isInside(base, other)));
+
+  const watchers: FSWatcher[] = [];
+  const add = (path: string, recursive: boolean) =>
+    watchers.push(
+      watchFs(path, { recursive }, (_event, file) => {
+        const changed = file && join(path, file);
+        if (changed && !isSkipped(changed) && patterns.some((pattern) => matchesGlob(changed, pattern))) onChange();
+      }),
+    );
+  /** subfolders one by one: else a recursive watcher would walk into the ignored ones */
+  for (const base of bases) {
+    add(base, false);
+    for (const entry of readdirSync(base, { withFileTypes: true })) {
+      const path = join(base, entry.name);
+      if (entry.isDirectory() && !isSkipped(path)) add(path, true);
+    }
+  }
+  return watchers;
+}
+
 /**
  * Watch mode: dev builds, live reload (CSS injection if only stylesheets changed), dev servers from plugins
  */
@@ -403,14 +448,11 @@ export async function watch(config: UserConfig) {
   await firstBuild;
 
   /** `refresh` globs: rebuild first (Tailwind may scan the changed file), then reload */
-  let refreshWatcher: FSWatcher | undefined;
-  const refresh = [config.refresh ?? []].flat();
-  if (refresh.length) {
-    const outDir = relative(process.cwd(), resolve(config.outDir));
-    let timeout: NodeJS.Timeout | undefined;
-    refreshWatcher = watchFs('.', { recursive: true }, (_event, file) => {
-      if (!file || /(^|\/)(node_modules|vendor|\.git)\//.test(file) || file.startsWith(`${outDir}/`)) return;
-      if (!refresh.some((pattern) => matchesGlob(file, pattern))) return;
+  let timeout: NodeJS.Timeout | undefined;
+  const refreshWatchers = watchGlobs(
+    [config.refresh ?? []].flat(),
+    relative(process.cwd(), resolve(config.outDir)),
+    () => {
       clearTimeout(timeout);
       timeout = setTimeout(async () => {
         refreshing = true;
@@ -423,14 +465,14 @@ export async function watch(config: UserConfig) {
         }
         notifyBrowsers();
       }, 100);
-    });
-  }
+    },
+  );
 
   return {
     reloadUrl,
     /** Stop watching, close all servers */
     async stop() {
-      refreshWatcher?.close();
+      for (const watcher of refreshWatchers) watcher.close();
       await ctx.dispose();
       stopServers();
     },

@@ -14,7 +14,7 @@ export type CopyTarget = {
 /**
  * Get the folder that copied paths are relative to: the folder itself, a file's folder or a glob's static part
  */
-function getBase(src: string) {
+export function getBase(src: string) {
   if (statSync(src, { throwIfNoEntry: false })?.isDirectory()) return src;
   const segments = src.split('/');
   const index = segments.findIndex((segment) => /[*?[\]{}]/.test(segment));
@@ -59,30 +59,44 @@ export type FaviconsOptions = {
 };
 
 /**
- * Favicons and a webmanifest via favilib, once per run
+ * Favicons and a webmanifest via favilib, once per run, in parallel with the first build
  */
-export function favicons({ src, name, shortName, dest = 'favicons', ico, favilib = {} }: FaviconsOptions): BundlerPlugin {
+export function favicons(options: FaviconsOptions): BundlerPlugin {
   return {
     name: 'bundler:favicons',
-    async setup(build) {
-      const { default: generate } = await importPeer<typeof import('favilib')>('favilib', 'favicons()');
-      const { images, files } = await generate(src, {
-        name_localized: undefined,
-        short_name_localized: undefined,
-        manifestRelativePaths: true,
-        ...favilib,
-        name,
-        short_name: shortName ?? name,
+    setup(build) {
+      const outDir = build.initialOptions.outdir ?? '.';
+      /** settled right away: a rejection before onEnd would crash the process */
+      let done: Promise<unknown> | undefined = writeFavicons(options, outDir).then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+      build.onEnd(async () => {
+        const error = await done;
+        done = undefined;
+        if (error) throw error;
       });
-      const dir = join(build.initialOptions.outdir ?? '.', dest);
-      mkdirSync(dir, { recursive: true });
-      for (const file of [...images, ...files]) {
-        writeFileSync(join(dir, file.name), file.contents);
-        if (ico && file.name === 'favicon.ico') {
-          mkdirSync(ico, { recursive: true });
-          writeFileSync(join(ico, file.name), file.contents);
-        }
-      }
     },
   };
+}
+
+async function writeFavicons({ src, name, shortName, dest = 'favicons', ico, favilib = {} }: FaviconsOptions, outDir: string) {
+  const { default: generate } = await importPeer<typeof import('favilib')>('favilib', 'favicons()');
+  const { images, files } = await generate(src, {
+    name_localized: undefined,
+    short_name_localized: undefined,
+    manifestRelativePaths: true,
+    ...favilib,
+    name,
+    short_name: shortName ?? name,
+  });
+  const dir = join(outDir, dest);
+  mkdirSync(dir, { recursive: true });
+  for (const file of [...images, ...files]) {
+    writeFileSync(join(dir, file.name), file.contents);
+    if (ico && file.name === 'favicon.ico') {
+      mkdirSync(ico, { recursive: true });
+      writeFileSync(join(ico, file.name), file.contents);
+    }
+  }
 }
