@@ -48,6 +48,15 @@ function getLanIp() {
 /** content types whose site URLs get rewritten */
 const textTypes = /^(text\/|application\/([\w.-]+\+)?(json|javascript|xml))/;
 
+/** about a single connection (browser–proxy, proxy–site): never forwarded */
+const hopByHopHeaders = ['connection', 'keep-alive', 'proxy-connection', 'te', 'trailer', 'transfer-encoding', 'upgrade'];
+
+function withoutHopByHopHeaders<T extends http.IncomingHttpHeaders>(headers: T): T {
+  const result = { ...headers };
+  for (const name of hopByHopHeaders) delete result[name];
+  return result;
+}
+
 /**
  * Listen on `port`, or the next free one
  */
@@ -88,7 +97,7 @@ async function startProxy(url: string, options: LanAccessOptions, addReloadClien
     if (req.url === reloadPath) return addReloadClient(req, res);
     const proxyHost = req.headers.host ?? `localhost:${port}`;
     /** forms and REST requests check these against the site */
-    const headers = { ...req.headers, host: site.host, 'x-forwarded-proto': 'https', 'accept-encoding': 'identity' };
+    const headers = { ...withoutHopByHopHeaders(req.headers), host: site.host, 'x-forwarded-proto': 'https', 'accept-encoding': 'identity' };
     for (const name of ['origin', 'referer'] as const) {
       headers[name] &&= headers[name].replace(`http://${proxyHost}`, site.origin);
     }
@@ -98,7 +107,7 @@ async function startProxy(url: string, options: LanAccessOptions, addReloadClien
       (response) => {
         /** always set on client responses */
         const status = response.statusCode!;
-        const headers = { ...response.headers };
+        const headers = withoutHopByHopHeaders(response.headers);
         /** would block inline scripts and the reload client */
         delete headers['content-security-policy'];
         if (headers.location) headers.location = rewrite(headers.location, proxyHost);
@@ -115,7 +124,6 @@ async function startProxy(url: string, options: LanAccessOptions, addReloadClien
         response.on('data', (chunk) => chunks.push(chunk));
         response.on('end', () => {
           const body = Buffer.from(rewrite(Buffer.concat(chunks).toString('utf8'), proxyHost));
-          delete headers['transfer-encoding'];
           headers['content-length'] = String(body.length);
           res.writeHead(status, headers);
           res.end(body);

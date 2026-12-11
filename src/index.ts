@@ -321,7 +321,7 @@ export async function watch(config: UserConfig) {
     res.writeHead(200, {
       'Content-Type': 'text/event-stream',
       'Cache-Control': 'no-cache',
-      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Origin': '*', // pi-lens-ignore: cors-wildcard -- pages on any origin connect; no credentials, no data
     });
     res.flushHeaders();
     clients.add(res);
@@ -377,14 +377,27 @@ export async function watch(config: UserConfig) {
   if (config.url) console.log(`\n  ⚡ Watching ${styleText('green', config.url)}`);
 
   const devServers: DevServer[] = [];
-  for (const plugin of config.plugins ?? []) {
-    if (plugin.devServer) devServers.push(await plugin.devServer({ url: config.url, addReloadClient }));
-  }
-  const clientArgs = [reloadUrl, devServers.length ? siteUrl?.host : undefined, reloadPath];
-  options.banner = { ...options.banner, js: `(${String(liveReloadClient)})(...${JSON.stringify(clientArgs)});` };
+  const stopServers = () => {
+    for (const devServer of devServers) devServer.stop();
+    for (const res of clients) res.end();
+    reloadServer.close();
+  };
 
-  emptyOutDir(config);
-  const ctx = await esbuild.context(options);
+  let ctx: esbuild.BuildContext;
+  try {
+    for (const plugin of config.plugins ?? []) {
+      if (plugin.devServer) devServers.push(await plugin.devServer({ url: config.url, addReloadClient }));
+    }
+    const clientArgs = [reloadUrl, devServers.length ? siteUrl?.host : undefined, reloadPath];
+    options.banner = { ...options.banner, js: `(${String(liveReloadClient)})(...${JSON.stringify(clientArgs)});` };
+
+    emptyOutDir(config);
+    ctx = await esbuild.context(options);
+  } catch (error) {
+    /** else the process keeps running */
+    stopServers();
+    throw error;
+  }
   await ctx.watch();
   await firstBuild;
 
@@ -418,9 +431,7 @@ export async function watch(config: UserConfig) {
     async stop() {
       refreshWatcher?.close();
       await ctx.dispose();
-      for (const devServer of devServers) devServer.stop();
-      for (const res of clients) res.end();
-      reloadServer.close();
+      stopServers();
     },
   };
 }

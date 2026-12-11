@@ -333,6 +333,20 @@ test('watch: reloadPort with url, refresh despite build errors, stop ends reload
   }
 });
 
+test('watch: a failing start stops the servers already running', async () => {
+  const reloadPort = await getClosedPort();
+  let isStopped = false;
+  const started = { name: 'started', devServer: async () => ({ stop: () => (isStopped = true) }) };
+  await assert.rejects(
+    watch({ entries: 'src/lazy.js', outDir: 'dist/fail', reloadPort, plugins: [started, lanAccess()] }),
+    /needs `url`/,
+  );
+  assert.ok(isStopped);
+  const server = createServer();
+  assert.equal(await listenOn(server, reloadPort), reloadPort, 'reload server closed');
+  server.close();
+});
+
 test('copy(): folders, files and globs below their base', async () => {
   writeFiles({
     'static/logo.svg': '<svg/>',
@@ -502,15 +516,10 @@ test('lanAccess(): proxies the site, rewrites site URLs, serves the reload strea
     const raw = await new Promise<string>((resolve) => {
       let response = '';
       const socket: Socket = connect(3100, 'localhost', () => socket.write('GET /api HTTP/1.0\r\n\r\n'));
-      /** the proxy keeps the connection alive: done with the JSON body */
-      socket.on('data', (chunk) => {
-        response += chunk;
-        if (!response.endsWith('}')) return;
-        socket.destroy();
-        resolve(response);
-      });
+      socket.on('data', (chunk) => (response += chunk)).on('end', () => resolve(response));
     });
     assert.match(raw, /"url":"http:\/\/localhost:3100\/x"/);
+    assert.doesNotMatch(raw, /keep-alive/i, "the site's connection headers aren't forwarded");
 
     const redirect = await fetch(`${proxy}/redirect`, { redirect: 'manual' });
     assert.equal(redirect.headers.get('location'), 'http://localhost:3100/target');
