@@ -1,11 +1,11 @@
-# @hirasso/bundler
+# @hirasso/esbuild-bundler
 
 esbuild for sites whose HTML comes from a server (WordPress, Laravel, Kirby, Craft, …): fixed-name bundles, live reload with CSS injection, LAN access for phones. No dev server.
 
 ## Install
 
 ```sh
-pnpm add -D @hirasso/bundler
+pnpm add -D @hirasso/esbuild-bundler
 ```
 
 Node: see `engines` in `package.json`. Targets come from the project's browserslist config.
@@ -30,7 +30,7 @@ bundler --config path/to/build.config.mjs
 Config: `build.config.ts`, `build.config.mjs` or `build.config.js` in the cwd.
 
 ```js
-import { defineConfig, tailwind } from '@hirasso/bundler';
+import { defineConfig, tailwind } from '@hirasso/esbuild-bundler';
 
 export default defineConfig({
   entries: ['resources/js/*.ts', 'resources/css/[!_]*.css'],
@@ -102,7 +102,7 @@ Bundler hooks, besides `setup`: `postcss()` returns postcss plugins (run before 
 ### WordPress theme in DDEV, with LAN access
 
 ```js
-import { defineConfig, tailwind, lanAccess } from '@hirasso/bundler';
+import { defineConfig, tailwind, lanAccess } from '@hirasso/esbuild-bundler';
 
 export default defineConfig({
   entries: ['resources/js/*.ts', 'resources/css/[!_]*.css'],

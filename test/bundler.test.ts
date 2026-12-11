@@ -1,4 +1,3 @@
-// @ts-check
 
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -6,28 +5,24 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:http';
-import { build, lanAccess, loadConfig, tailwind, watch } from '../src/index.js';
-import { importPeer } from '../src/peer.js';
+import type { AddressInfo } from 'node:net';
+import { build, lanAccess, loadConfig, tailwind, watch } from '../src/index.ts';
+import { importPeer } from '../src/peer.ts';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 /** inside the repo, so the fixture resolves `tailwindcss` from node_modules */
 const tmpRoot = join(root, 'tmp');
 
-/** @type {string} */
-let dir;
+let dir: string;
 
-/**
- * @param {Record<string, string>} files
- */
-function writeFiles(files) {
+function writeFiles(files: Record<string, string>) {
   for (const [path, content] of Object.entries(files)) {
     mkdirSync(dirname(join(dir, path)), { recursive: true });
     writeFileSync(join(dir, path), content);
   }
 }
 
-/** @param {string} path */
-const read = (path) => readFileSync(join(dir, path), 'utf8');
+const read = (path: string) => readFileSync(join(dir, path), 'utf8');
 
 before(() => {
   mkdirSync(tmpRoot, { recursive: true });
@@ -109,14 +104,12 @@ test('emptyOutDir', async () => {
 
 /**
  * Collect server-sent events from the reload server
- * @param {string} url
  */
-async function listen(url) {
-  /** @type {string[]} */
-  const events = [];
+async function listen(url: string) {
+  const events: string[] = [];
   const controller = new AbortController();
   const response = await fetch(url, { signal: controller.signal });
-  const reader = /** @type {ReadableStream<Uint8Array>} */ (response.body).getReader();
+  const reader = response.body!.getReader();
   const decoder = new TextDecoder();
   (async () => {
     try {
@@ -132,8 +125,7 @@ async function listen(url) {
       /** aborted */
     }
   })();
-  /** @param {RegExp} pattern */
-  const waitFor = async (pattern) => {
+  const waitFor = async (pattern: RegExp) => {
     for (let i = 0; i < 100; i++) {
       const index = events.findIndex((event) => pattern.test(event));
       if (index !== -1) return events.splice(0, index + 1).at(-1);
@@ -208,7 +200,7 @@ test('lanAccess(): proxies the site, rewrites site URLs, serves the reload strea
     );
   });
   await new Promise((resolve) => upstream.listen(0, () => resolve(undefined)));
-  const upstreamPort = /** @type {import('node:net').AddressInfo} */ (upstream.address()).port;
+  const upstreamPort = (upstream.address() as AddressInfo).port;
 
   const watcher = await watch({
     entries: 'src/main.js',

@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-// @ts-check
 
 /**
  * bundler [--config <file>]         watch mode with live reload, production build on exit
@@ -7,7 +6,7 @@
  */
 
 import { parseArgs } from 'node:util';
-import { build, loadConfig, watch } from '../src/index.js';
+import { build, loadConfig, watch } from './index.ts';
 
 const { values: args, positionals } = parseArgs({
   allowPositionals: true,

@@ -1,74 +1,74 @@
-// @ts-check
-
 import * as esbuild from 'esbuild';
-import postcss from 'postcss';
+import postcss, { type AcceptedPlugin, type ProcessOptions } from 'postcss';
 import postcssPresetEnv from 'postcss-preset-env';
 import browserslist from 'browserslist';
 import { resolveToEsbuildTarget } from 'esbuild-plugin-browserslist';
 import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { styleText } from 'node:util';
 import { basename, dirname, isAbsolute, matchesGlob, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
-import { existsSync, globSync, readFileSync, rmSync, watch as watchFs } from 'node:fs';
-import { importPeer } from './peer.js';
+import { existsSync, globSync, readFileSync, rmSync, watch as watchFs, type FSWatcher } from 'node:fs';
+import { importPeer } from './peer.ts';
 
-import { reloadPath } from './lan.js';
+import { reloadPath } from './lan.ts';
 
-export { lanAccess } from './lan.js';
+export { lanAccess } from './lan.ts';
+export type { LanAccessOptions } from './lan.ts';
 
-/**
- * @typedef {'development' | 'production'} Mode
- * @typedef {import('./lan.js').LanAccessOptions} LanAccessOptions
- */
+export type Mode = 'development' | 'production';
 
-/**
- * A server started in watch mode, besides the live reload server
- * @typedef {object} DevServer
- * @property {() => void} stop
- */
+/** A server started in watch mode, besides the live reload server */
+export type DevServer = {
+  stop: () => void;
+};
 
-/**
- * @typedef {object} DevServerEnv
- * @property {string} [url]
- * @property {(req: http.IncomingMessage, res: http.ServerResponse) => void} addReloadClient serve the live reload stream (pages it serves connect to `/__bundler/reload`)
- */
+export type DevServerEnv = {
+  url?: string;
+  /** serve the live reload stream (pages it serves connect to `/__bundler/reload`) */
+  addReloadClient: (req: http.IncomingMessage, res: http.ServerResponse) => void;
+};
 
-/**
- * An esbuild plugin (`setup` runs once per run), optionally with bundler hooks
- * @typedef {object} BundlerPlugin
- * @property {string} name
- * @property {(build: esbuild.PluginBuild) => void | Promise<void>} [setup]
- * @property {() => import('postcss').AcceptedPlugin[] | Promise<import('postcss').AcceptedPlugin[]>} [postcss] run before postcss-preset-env
- * @property {(env: DevServerEnv) => Promise<DevServer>} [devServer] a proxy for `url`
- */
+/** An esbuild plugin (`setup` runs once per run), optionally with bundler hooks */
+export type BundlerPlugin = {
+  name: string;
+  setup?: (build: esbuild.PluginBuild) => void | Promise<void>;
+  /** run before postcss-preset-env */
+  postcss?: () => AcceptedPlugin[] | Promise<AcceptedPlugin[]>;
+  /** a proxy for `url` */
+  devServer?: (env: DevServerEnv) => Promise<DevServer>;
+};
 
-/**
- * @typedef {object} UserConfig
- * @property {string | string[]} entries entry files or glob patterns, e.g. `resources/js/*.{js,ts}`
- * @property {string} outDir
- * @property {boolean} [emptyOutDir] wipe `outDir` before building (default true, only inside the project)
- * @property {'esm' | 'iife'} [format] default `esm`, `iife` for classic scripts
- * @property {boolean} [splitting] shared + dynamic-import chunks, default: on for `esm`
- * @property {string | string[]} [refresh] globs whose changes reload the browser, e.g. `**\/*.php`
- * @property {string} [url] site URL: printed on start, proxied by `lanAccess()`
- * @property {number} [reloadPort] live reload server port (default: random free one). With `url`: reached at `<url host>:<reloadPort>`
- * @property {BundlerPlugin[]} [plugins] `tailwind()`, `lanAccess()`, esbuild plugins (e.g. project build steps)
- * @property {esbuild.BuildOptions} [esbuild] extra esbuild options, merged last
- */
+export type UserConfig = {
+  /** entry files or glob patterns, e.g. `resources/js/*.{js,ts}` */
+  entries: string | string[];
+  outDir: string;
+  /** wipe `outDir` before building (default true, only inside the project) */
+  emptyOutDir?: boolean;
+  /** default `esm`, `iife` for classic scripts */
+  format?: 'esm' | 'iife';
+  /** shared + dynamic-import chunks, default: on for `esm` */
+  splitting?: boolean;
+  /** globs whose changes reload the browser, e.g. `**\/*.php` */
+  refresh?: string | string[];
+  /** site URL: printed on start, proxied by `lanAccess()` */
+  url?: string;
+  /** live reload server port (default: random free one). With `url`: reached at `<url host>:<reloadPort>` */
+  reloadPort?: number;
+  /** `tailwind()`, `lanAccess()`, esbuild plugins (e.g. project build steps) */
+  plugins?: BundlerPlugin[];
+  /** extra esbuild options, merged last */
+  esbuild?: esbuild.BuildOptions;
+};
 
-/**
- * @typedef {{ mode: Mode }} ConfigEnv
- * @typedef {UserConfig | ((env: ConfigEnv) => UserConfig | Promise<UserConfig>)} UserConfigExport
- */
+export type ConfigEnv = { mode: Mode };
+export type UserConfigExport = UserConfig | ((env: ConfigEnv) => UserConfig | Promise<UserConfig>);
 
 /**
  * Type helper for `build.config.{mjs,ts}`
- * @template {UserConfigExport} T
- * @param {T} config
- * @returns {T}
  */
-export function defineConfig(config) {
+export function defineConfig<T extends UserConfigExport>(config: T): T {
   return config;
 }
 
@@ -76,23 +76,18 @@ export const configFiles = ['build.config.ts', 'build.config.mjs', 'build.config
 
 /**
  * Load the config file (default: first of `configFiles` in the cwd) and resolve it for `mode`
- * @param {Mode} mode
- * @param {string} [file]
- * @returns {Promise<UserConfig>}
  */
-export async function loadConfig(mode, file) {
+export async function loadConfig(mode: Mode, file?: string): Promise<UserConfig> {
   const path = file ? resolve(file) : configFiles.map((name) => resolve(name)).find((path) => existsSync(path));
   if (!path || !existsSync(path)) throw new Error(`No config file found (${file ?? configFiles.join(', ')})`);
-  /** @type {{ default: UserConfigExport }} */
-  const { default: config } = await import(pathToFileURL(path).href);
+  const { default: config }: { default: UserConfigExport } = await import(pathToFileURL(path).href);
   return typeof config === 'function' ? config({ mode }) : config;
 }
 
 /**
  * Tailwind v4 via `@tailwindcss/postcss`. `@source` templates are watched: new classes rebuild the CSS
- * @returns {BundlerPlugin}
  */
-export function tailwind() {
+export function tailwind(): BundlerPlugin {
   return {
     name: 'bundler:tailwind',
     async postcss() {
@@ -105,10 +100,8 @@ export function tailwind() {
 /**
  * Compile .scss files with dart-sass (loaded on the first one), run the plugins' postcss plugins
  * and postcss-preset-env on them and on plain .css. url() is resolved relative to the entry file
- * @param {{ isProduction: boolean, plugins: BundlerPlugin[] }} options
- * @returns {esbuild.Plugin}
  */
-function stylesPlugin({ isProduction, plugins }) {
+function stylesPlugin({ isProduction, plugins }: { isProduction: boolean; plugins: BundlerPlugin[] }): esbuild.Plugin {
   return {
     name: 'bundler:styles',
     async setup(build) {
@@ -117,14 +110,12 @@ function stylesPlugin({ isProduction, plugins }) {
         postcssPresetEnv(),
       ]);
 
-      /**
-       * @param {string} css
-       * @param {string} path
-       * @param {import('postcss').ProcessOptions['map']} map
-       * @param {string[]} [watchFiles]
-       * @returns {Promise<esbuild.OnLoadResult>}
-       */
-      const process = async (css, path, map, watchFiles = []) => {
+      const process = async (
+        css: string,
+        path: string,
+        map: ProcessOptions['map'],
+        watchFiles: string[] = [],
+      ): Promise<esbuild.OnLoadResult> => {
         const result = await processor.process(css, { from: path, to: path, map });
         /** Tailwind's `@source` files: esbuild then rebuilds on template changes, new files included */
         const watchDirs = [];
@@ -146,8 +137,7 @@ function stylesPlugin({ isProduction, plugins }) {
 
       build.onLoad({ filter: /\.scss$/ }, async (args) => {
         try {
-          /** @type {typeof import('sass')} */
-          const sass = await importPeer('sass', '`.scss` files');
+          const sass = await importPeer<typeof import('sass')>('sass', '`.scss` files');
           const result = sass.compile(args.path, {
             loadPaths: ['node_modules'],
             sourceMap: !isProduction,
@@ -170,28 +160,23 @@ function stylesPlugin({ isProduction, plugins }) {
 /**
  * Runs in the browser (injected as a banner in dev builds)
  * With `splitting` the banner lands in every chunk: one client per page only
- * @param {string} url
- * @param {string | undefined} siteHost set if a proxy serves the site: there, connect same-origin
- * @param {string} proxyPath
+ * @param siteHost set if a proxy serves the site: there, connect same-origin
  */
-function liveReloadClient(url, siteHost, proxyPath) {
-  /** @type {Window & { __bundlerLiveReload?: boolean }} */
-  const w = window;
+function liveReloadClient(url: string, siteHost: string | undefined, proxyPath: string) {
+  const w: Window & { __bundlerLiveReload?: boolean } = window;
   if (w.__bundlerLiveReload) return;
   w.__bundlerLiveReload = true;
   const events = new EventSource(siteHost && location.host !== siteHost ? proxyPath : url);
   events.addEventListener('reload', () => location.reload());
   events.addEventListener('css', (event) => {
-    /** @type {string[]} */
-    const files = JSON.parse(event.data);
-    /** @type {NodeListOf<HTMLLinkElement>} */
-    const links = document.querySelectorAll('link[rel="stylesheet"]');
+    const files: string[] = JSON.parse(event.data);
+    const links = document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]');
     for (const link of links) {
       const url = new URL(link.href);
       if (!files.some((file) => url.pathname.endsWith(`/${file}`))) continue;
       url.searchParams.set('v', String(Date.now()));
       // swap after the new stylesheet has loaded to avoid a flash of unstyled content
-      const clone = /** @type {HTMLLinkElement} */ (link.cloneNode());
+      const clone = link.cloneNode() as HTMLLinkElement;
       clone.href = url.href;
       clone.onload = () => link.remove();
       link.after(clone);
@@ -201,12 +186,13 @@ function liveReloadClient(url, siteHost, proxyPath) {
 
 /**
  * Get the esbuild options for a config
- * @param {UserConfig} config
- * @param {Mode} mode
- * @param {esbuild.Plugin[]} [internalPlugins] appended after the user's plugins
- * @returns {esbuild.BuildOptions}
+ * @param internalPlugins appended after the user's plugins
  */
-export function getBuildOptions(config, mode, internalPlugins = []) {
+export function getBuildOptions(
+  config: UserConfig,
+  mode: Mode,
+  internalPlugins: esbuild.Plugin[] = [],
+): esbuild.BuildOptions {
   const isProduction = mode === 'production';
   const { format = 'esm', splitting = format === 'esm', esbuild: extra = {} } = config;
   if (splitting && format !== 'esm') throw new Error('`splitting` needs `format: "esm"`');
@@ -215,8 +201,7 @@ export function getBuildOptions(config, mode, internalPlugins = []) {
   const entryPoints = [config.entries].flat().flatMap((pattern) => globSync(pattern));
   if (!entryPoints.length) throw new Error(`No entry files found for ${JSON.stringify(config.entries)}`);
 
-  /** @type {esbuild.BuildOptions} */
-  const options = {
+  const options: esbuild.BuildOptions = {
     entryPoints,
     absWorkingDir: process.cwd(),
     outdir: config.outDir,
@@ -229,16 +214,15 @@ export function getBuildOptions(config, mode, internalPlugins = []) {
     sourcemap: !isProduction,
     resolveExtensions: ['.ts', '.js', '.mjs', '.json', '.scss', '.css'],
     loader: Object.fromEntries(
-      ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.avif', '.svg', '.eot', '.ttf', '.woff', '.woff2'].map((ext) => [
-        ext,
-        /** @type {esbuild.Loader} */ ('file'),
-      ]),
+      ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.avif', '.svg', '.eot', '.ttf', '.woff', '.woff2'].map(
+        (ext) => [ext, 'file'] as const,
+      ),
     ),
     assetNames: '[name].[hash]',
     define: { 'process.env.NODE_ENV': JSON.stringify(mode) },
     plugins: [
       stylesPlugin({ isProduction, plugins }),
-      .../** @type {esbuild.Plugin[]} */ (plugins.filter((plugin) => plugin.setup)),
+      ...plugins.filter((plugin): plugin is esbuild.Plugin => !!plugin.setup),
       ...internalPlugins,
     ],
     logLevel: 'info',
@@ -254,9 +238,8 @@ export function getBuildOptions(config, mode, internalPlugins = []) {
 
 /**
  * Wipe `outDir` if `emptyOutDir` allows it (never the project root or anything outside it)
- * @param {UserConfig} config
  */
-function emptyOutDir(config) {
+function emptyOutDir(config: UserConfig) {
   if (config.emptyOutDir === false) return;
   const path = relative(process.cwd(), resolve(config.outDir));
   if (!path || path.startsWith('..') || isAbsolute(path)) {
@@ -268,20 +251,17 @@ function emptyOutDir(config) {
 
 /**
  * Build once, minified
- * @param {UserConfig} config
  */
-export async function build(config) {
+export async function build(config: UserConfig) {
   emptyOutDir(config);
   return esbuild.build(getBuildOptions(config, 'production'));
 }
 
 /**
  * Start the live reload server
- * @param {number} port 0: random free one
- * @param {DevServerEnv['addReloadClient']} addReloadClient
- * @returns {Promise<http.Server>}
+ * @param port 0: random free one
  */
-async function startReloadServer(port, addReloadClient) {
+async function startReloadServer(port: number, addReloadClient: DevServerEnv['addReloadClient']) {
   const server = http.createServer(addReloadClient);
   await new Promise((resolve, reject) => {
     server.once('error', reject);
@@ -292,13 +272,10 @@ async function startReloadServer(port, addReloadClient) {
 
 /**
  * Watch mode: dev builds, live reload (CSS injection if only stylesheets changed), dev servers from plugins
- * @param {UserConfig} config
  */
-export async function watch(config) {
-  /** @type {Set<http.ServerResponse>} */
-  const clients = new Set();
-  /** @type {DevServerEnv['addReloadClient']} */
-  const addReloadClient = (req, res) => {
+export async function watch(config: UserConfig) {
+  const clients = new Set<http.ServerResponse>();
+  const addReloadClient: DevServerEnv['addReloadClient'] = (req, res) => {
     res.writeHead(200, {
       'Content-Type': 'text/event-stream',
       'Cache-Control': 'no-cache',
@@ -311,21 +288,19 @@ export async function watch(config) {
 
   /**
    * Reload all browsers, or inject the given stylesheets
-   * @param {string[]} [cssFiles]
    */
-  const notifyBrowsers = (cssFiles) => {
+  const notifyBrowsers = (cssFiles?: string[]) => {
     const [event, data] = cssFiles ? ['css', JSON.stringify(cssFiles)] : ['reload', ''];
     for (const res of clients) res.write(`event: ${event}\ndata: ${data}\n\n`);
   };
 
-  /** @type {Map<string, string>} content hashes of the last build's output files */
-  const outputHashes = new Map();
+  /** content hashes of the last build's output files */
+  const outputHashes = new Map<string, string>();
   /** a `refresh` rebuild is running: it reloads when done */
   let refreshing = false;
   const { promise: firstBuild, resolve: onFirstBuild } = Promise.withResolvers();
 
-  /** @type {esbuild.Plugin} */
-  const reloadPlugin = {
+  const reloadPlugin: esbuild.Plugin = {
     name: 'bundler:reload',
     setup(build) {
       build.initialOptions.metafile = true;
@@ -353,14 +328,13 @@ export async function watch(config) {
   const options = getBuildOptions(config, 'development', [reloadPlugin]);
 
   const reloadServer = await startReloadServer(config.reloadPort ?? 0, addReloadClient);
-  const port = /** @type {import('node:net').AddressInfo} */ (reloadServer.address()).port;
+  const port = (reloadServer.address() as AddressInfo).port;
   const siteUrl = config.url ? new URL(config.url) : undefined;
   const reloadUrl =
     siteUrl && config.reloadPort ? `${siteUrl.protocol}//${siteUrl.hostname}:${port}` : `http://localhost:${port}`;
   if (config.url) console.log(`\n  ⚡ Watching ${styleText('green', config.url)}`);
 
-  /** @type {DevServer[]} */
-  const devServers = [];
+  const devServers: DevServer[] = [];
   for (const plugin of config.plugins ?? []) {
     if (plugin.devServer) devServers.push(await plugin.devServer({ url: config.url, addReloadClient }));
   }
@@ -372,16 +346,12 @@ export async function watch(config) {
   await ctx.watch();
   await firstBuild;
 
-  /**
-   * `refresh` globs: rebuild first (Tailwind may scan the changed file), then reload
-   * @type {import('node:fs').FSWatcher | undefined}
-   */
-  let refreshWatcher;
+  /** `refresh` globs: rebuild first (Tailwind may scan the changed file), then reload */
+  let refreshWatcher: FSWatcher | undefined;
   const refresh = [config.refresh ?? []].flat();
   if (refresh.length) {
     const outDir = relative(process.cwd(), resolve(config.outDir));
-    /** @type {NodeJS.Timeout | undefined} */
-    let timeout;
+    let timeout: NodeJS.Timeout | undefined;
     refreshWatcher = watchFs('.', { recursive: true }, (_event, file) => {
       if (!file || /(^|\/)(node_modules|vendor|\.git)\//.test(file) || file.startsWith(`${outDir}/`)) return;
       if (!refresh.some((pattern) => matchesGlob(file, pattern))) return;

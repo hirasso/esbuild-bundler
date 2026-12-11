@@ -1,26 +1,26 @@
-// @ts-check
-
 import http from 'node:http';
 import { networkInterfaces } from 'node:os';
 import { styleText } from 'node:util';
 import { renderUnicodeCompact } from 'uqr';
+import type { BundlerPlugin, DevServerEnv } from './index.ts';
 
 export const reloadPath = '/__bundler/reload';
 
-/**
- * @typedef {object} LanAccessOptions
- * @property {string} [proxyTarget] plain-http server for `url` (default http://localhost; Herd: http://localhost:60)
- * @property {number} [port] proxy port (default 3000, next free one if taken)
- * @property {string} [lanIp] host LAN IP for the printed URL (default: detected, wrong inside containers)
- * @property {number} [publicPort] host port mapped to `port`, for the printed URLs (Docker picks it in DDEV)
- */
+export type LanAccessOptions = {
+  /** plain-http server for `url` (default http://localhost; Herd: http://localhost:60) */
+  proxyTarget?: string;
+  /** proxy port (default 3000, next free one if taken) */
+  port?: number;
+  /** host LAN IP for the printed URL (default: detected, wrong inside containers) */
+  lanIp?: string;
+  /** host port mapped to `port`, for the printed URLs (Docker picks it in DDEV) */
+  publicPort?: number;
+};
 
 /**
  * Make `url` reachable from other devices on the LAN (phones) in watch mode, via a proxy
- * @param {LanAccessOptions} [options]
- * @returns {import('./index.js').BundlerPlugin}
  */
-export function lanAccess(options = {}) {
+export function lanAccess(options: LanAccessOptions = {}): BundlerPlugin {
   return {
     name: 'bundler:lan-access',
     async devServer({ url, addReloadClient }) {
@@ -50,11 +50,8 @@ const textTypes = /^(text\/|application\/([\w.-]+\+)?(json|javascript|xml))/;
 
 /**
  * Listen on `port`, or the next free one
- * @param {http.Server} server
- * @param {number} port
- * @returns {Promise<number>}
  */
-async function listen(server, port) {
+async function listen(server: http.Server, port: number): Promise<number> {
   for (let candidate = port; candidate < port + 20; candidate++) {
     try {
       await new Promise((resolve, reject) => {
@@ -66,7 +63,7 @@ async function listen(server, port) {
       });
       return candidate;
     } catch (error) {
-      if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'EADDRINUSE') throw error;
+      if ((error as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw error;
     }
   }
   throw new Error(`No free port in ${port}–${port + 19}`);
@@ -75,11 +72,8 @@ async function listen(server, port) {
 /**
  * Proxy the site through a plain-http server: site URLs in responses point to the proxy,
  * as the browser addressed it (localhost or LAN IP). Target must be http
- * @param {string} url
- * @param {LanAccessOptions} options
- * @param {(req: http.IncomingMessage, res: http.ServerResponse) => void} addReloadClient
  */
-async function startProxy(url, options, addReloadClient) {
+async function startProxy(url: string, options: LanAccessOptions, addReloadClient: DevServerEnv['addReloadClient']) {
   const { proxyTarget = 'http://localhost', port = 3000, lanIp, publicPort } = options;
   const site = URL.parse(url);
   if (!site) throw new Error(`Invalid url: ${url}`);
@@ -87,11 +81,7 @@ async function startProxy(url, options, addReloadClient) {
   /** not followed by a port: keeps the live reload URL (`<host>:<reloadPort>`) intact */
   const siteUrls = new RegExp(`https?:(\\\\?/){2}${RegExp.escape(site.host)}(?![\\w.-]|:\\d)`, 'g');
 
-  /**
-   * @param {string} text
-   * @param {string} proxyHost
-   */
-  const rewrite = (text, proxyHost) =>
+  const rewrite = (text: string, proxyHost: string) =>
     text.replace(siteUrls, (match) => `http:${match.includes('\\') ? '\\/\\/' : '//'}${proxyHost}`);
 
   const server = http.createServer((req, res) => {
@@ -99,7 +89,7 @@ async function startProxy(url, options, addReloadClient) {
     const proxyHost = req.headers.host ?? `localhost:${port}`;
     /** forms and REST requests check these against the site */
     const headers = { ...req.headers, host: site.host, 'x-forwarded-proto': 'https', 'accept-encoding': 'identity' };
-    for (const name of /** @type {const} */ (['origin', 'referer'])) {
+    for (const name of ['origin', 'referer'] as const) {
       headers[name] &&= headers[name].replace(`http://${proxyHost}`, site.origin);
     }
 
@@ -120,8 +110,7 @@ async function startProxy(url, options, addReloadClient) {
           response.pipe(res);
           return;
         }
-        /** @type {Buffer[]} */
-        const chunks = [];
+        const chunks: Buffer[] = [];
         response.on('data', (chunk) => chunks.push(chunk));
         response.on('end', () => {
           const body = Buffer.from(rewrite(Buffer.concat(chunks).toString('utf8'), proxyHost));

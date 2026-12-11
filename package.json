@@ -1,5 +1,5 @@
 {
-  "name": "@hirasso/bundler",
+  "name": "@hirasso/esbuild-bundler",
   "version": "0.0.0",
   "description": "esbuild for sites whose HTML comes from a server: fixed-name bundles, live reload with CSS injection, LAN proxy for phones",
   "keywords": [
@@ -14,28 +14,26 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/hirasso/bundler.git"
+    "url": "git+https://github.com/hirasso/esbuild-bundler.git"
   },
   "type": "module",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
-      "default": "./src/index.js"
+      "default": "./dist/index.js"
     }
   },
   "bin": {
-    "bundler": "./bin/bundler.js"
+    "bundler": "./dist/cli.js"
   },
   "files": [
-    "bin",
-    "src",
     "dist"
   ],
   "scripts": {
-    "typecheck": "tsc --noEmit",
-    "types": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc",
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
     "test": "node --test",
-    "prepack": "pnpm types"
+    "prepack": "pnpm build"
   },
   "engines": {
     "node": ">=24"
@@ -65,6 +63,7 @@
     }
   },
   "devDependencies": {
+    "@changesets/cli": "^3.1.0",
     "@tailwindcss/postcss": "^4.3.3",
     "@types/node": "^24.0.0",
     "sass": "^1.108.0",

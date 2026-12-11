@@ -3,7 +3,7 @@
 Status: in-progress
 Priority: normal
 
-`build.mjs` is a copy of the build script of the `migrate-to-esbuild` skill (`~/Repos/global-agents-config/skills/migrate-to-esbuild/build.mjs`). There it's copied into every project and never edited, options come as CLI args. Goal: an npm package (`@hirasso/bundler`) configured via a config file, for any site whose HTML comes from a server (WordPress, Laravel, Kirby, Craft, …): fixed-name bundles, live reload with CSS injection, no dev server.
+`build.mjs` is a copy of the build script of the `migrate-to-esbuild` skill (`~/Repos/global-agents-config/skills/migrate-to-esbuild/build.mjs`). There it's copied into every project and never edited, options come as CLI args. Goal: an npm package (`@hirasso/esbuild-bundler`) configured via a config file, for any site whose HTML comes from a server (WordPress, Laravel, Kirby, Craft, …): fixed-name bundles, live reload with CSS injection, no dev server.
 
 Reference project: architektur-fhnw.ch (Vite today, switch planned: `docs/issues/switch-to-esbuild/issue.md` there; gap list + spike: `docs/issues/closed/esbuild-vs-vite/issue.md`). Once it works there, it's the blueprint for `migrate-to-esbuild`. Other users of the script: textezurkunst.de (current), objektkleina.com (one version behind).
 
@@ -44,9 +44,9 @@ Reference project: architektur-fhnw.ch (Vite today, switch planned: `docs/issues
 
 ## Decided
 
-- Implemented: `src/index.js`, CLI `bin/bundler.js` (`bundler` = watch, `bundler build`), options in `README.md`, tests `test/bundler.test.js`
+- Implemented: `src/index.ts`, CLI `src/cli.ts` (`bundler` = watch, `bundler build`), options in `README.md`, tests `test/bundler.test.ts`
 - `emptyOutDir` like Vite (default true, never outside the project)
-- `pnpm add -D @hirasso/bundler` installs only what every project needs. `sass`, `tailwindcss` + `@tailwindcss/postcss`, optional peer deps, loaded on first use; missing → stop with the install command for the project's package manager. No auto-install (edits lockfiles mid-build, breaks frozen installs in CI)
+- `pnpm add -D @hirasso/esbuild-bundler` installs only what every project needs. `sass`, `tailwindcss` + `@tailwindcss/postcss`, optional peer deps, loaded on first use; missing → stop with the install command for the project's package manager. No auto-install (edits lockfiles mid-build, breaks frozen installs in CI)
 - Tailwind and LAN access are built-in plugins (`tailwind()`, `lanAccess()`); sass kicks in on the first `.scss` file
 - `lanAccess()` is our own `node:http` proxy instead of Browsersync (only needed for phones; Browsersync pulled ~100 packages and needed workarounds). Additive: the desktop keeps live reload on the real URL, proxied pages connect same-origin to `/__bundler/reload`. Not proxied: websockets
 - Node >= 24
@@ -59,5 +59,6 @@ Reference project: architektur-fhnw.ch (Vite today, switch planned: `docs/issues
 ## Open
 
 - CSS injection into same-origin iframes (WP editor, previews)? Vite doesn't either
-- Releases: changesets + GitHub Actions trusted publishing (provenance): separate issue
-- Try it in architektur-fhnw.ch (`pnpm add -D link:~/Repos/bundler` or `file:`), then update `migrate-to-esbuild`
+- Releases: changesets (`.changeset/`, `.github/workflows/version-or-publish.yml`), npm trusted publishing. Repo stays private and unpublished until tested in architektur-fhnw.ch. First publish manual (`--access public`, plain `pnpm publish` ignores `.changeset/config.json`), then add the trusted publisher on npmjs.com
+- Before publishing: move still-open points to GitHub issues, delete `docs/issues/` and its link at the end of the README's `## Development`
+- Try it in architektur-fhnw.ch (`pnpm add -D link:~/Repos/esbuild-bundler` or `file:`), then update `migrate-to-esbuild`
