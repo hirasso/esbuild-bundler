@@ -146,13 +146,9 @@ async function startProxy(url: string, options: LanAccessOptions, addReloadClien
   console.log(
     [
       '',
-      `local  ${styleText('cyan', `http://localhost:${shownPort}`)}`,
-      `LAN    ${styleText('cyan', lanUrl)}`,
+      `🤳 LAN access: ${styleText('cyan', lanUrl)}`,
       ...qrCode,
-    ]
-      /** like esbuild's build output */
-      .map((line) => (line ? `  ${line}` : line))
-      .join('\n'),
+    ].join('\n'),
   );
   return server;
 }

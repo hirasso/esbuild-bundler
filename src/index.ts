@@ -462,7 +462,7 @@ export async function watch(config: UserConfig) {
   const siteUrl = config.url ? new URL(config.url) : undefined;
   const reloadUrl =
     siteUrl && config.reloadPort ? `${siteUrl.protocol}//${siteUrl.hostname}:${port}` : `http://localhost:${port}`;
-  if (config.url) console.log(`\n⚡ Watching ${styleText('green', config.url)}`);
+  if (config.url) console.log(`\n⚡ Watching ${styleText('cyan', config.url)}`);
 
   const devServers: DevServer[] = [];
   const stopServers = () => {
