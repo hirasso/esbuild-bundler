@@ -1,0 +1,43 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Runs on users' machines: security fixes merge and release immediately, everything else weekly",
+  "extends": ["config:recommended"],
+  "schedule": ["before 6am on monday"],
+  "timezone": "Europe/Berlin",
+  "minimumReleaseAge": "3 days",
+  "gitIgnoredAuthors": ["bot@rassohilber.com"],
+  "osvVulnerabilityAlerts": true,
+  "vulnerabilityAlerts": {
+    "description": "Applied last, so it overrides packageRules. bump: users only get the fix if our range excludes the vulnerable version",
+    "enabled": true,
+    "rangeStrategy": "bump",
+    "automerge": true
+  },
+  "lockFileMaintenance": {
+    "enabled": true,
+    "automerge": true
+  },
+  "packageRules": [
+    {
+      "description": "Raise the lower bound, so a release ships the new version to users",
+      "matchDepTypes": ["dependencies"],
+      "rangeStrategy": "bump"
+    },
+    {
+      "description": "Peer ranges are widened by hand, after testing",
+      "matchDepTypes": ["peerDependencies"],
+      "enabled": false
+    },
+    {
+      "matchUpdateTypes": ["minor", "patch"],
+      "automerge": true
+    },
+    {
+      "description": "0.x minors are breaking (esbuild)",
+      "matchCurrentVersion": "<1.0.0",
+      "matchUpdateTypes": ["minor"],
+      "automerge": false
+    }
+  ],
+  "dependencyDashboard": { "enabled": false }
+}

@@ -1,0 +1,55 @@
+name: Renovate Sync
+
+# Adds a changeset to Renovate PRs that change the shipped dependency ranges,
+# so merging them releases the update to users
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref }}
+  cancel-in-progress: true
+
+jobs:
+  changeset:
+    name: Add changeset
+    if: >-
+      github.actor == 'renovate[bot]'
+      && startsWith(github.head_ref, 'renovate/')
+      && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      # A personal token, so that the pushed commit triggers the tests again (GITHUB_TOKEN pushes don't)
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.head_ref }}
+          token: ${{ secrets.HIRASSO_ACTIONS_TOKEN }}
+
+      - name: Write changeset for changed dependencies
+        run: |
+          git fetch --quiet --depth 1 origin "$GITHUB_BASE_REF"
+          file=".changeset/${GITHUB_HEAD_REF//\//-}.md"
+          changes=$(jq -rn \
+            --argjson old "$(git show FETCH_HEAD:package.json | jq '.dependencies')" \
+            --argjson new "$(jq '.dependencies' package.json)" \
+            '$new | to_entries[] | select($old[.key] != .value)
+              | "- `\(.key)`: \($old[.key] // "new") → \(.value)"')
+          if [ -z "$changes" ]; then
+            rm -f "$file"
+          else
+            printf -- '---\n"@hirasso/esbuild-bundler": patch\n---\n\nUpdate dependencies\n\n%s\n' "$changes" > "$file"
+          fi
+
+      - name: Commit and push
+        run: |
+          git add -A -- .changeset
+          git diff --cached --quiet && exit 0
+          git config user.email "bot@rassohilber.com"
+          git config user.name "Rasso Hilber's Bot"
+          git commit -m "Add changeset"
+          git push

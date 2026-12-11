@@ -38,6 +38,7 @@ jobs:
 
       # Creates a version PR if there are unreleased changesets, publishes to npm after it's merged
       - name: Create changesets PR or publish to npm
+        id: changesets
         uses: changesets/action@v1
         with:
           title: '[CI] Release'
@@ -47,3 +48,17 @@ jobs:
         env:
           # a PAT: version PRs opened with GITHUB_TOKEN don't trigger the tests
           GITHUB_TOKEN: ${{ secrets.HIRASSO_ACTIONS_TOKEN }}
+
+      # Ships Renovate updates (security fixes) without waiting for me. A human changeset disables it again
+      - name: Auto-merge Renovate-only version PR
+        if: steps.changesets.outputs.pullRequestNumber
+        run: |
+          pending=$(git ls-tree --name-only "$GITHUB_SHA" .changeset/ | grep '\.md$' | grep -v '/README\.md$' || true)
+          if [ -n "$pending" ] && ! grep -qv '^\.changeset/renovate-' <<< "$pending"; then
+            gh pr merge "$PR" --auto --merge
+          else
+            gh pr merge "$PR" --disable-auto || true
+          fi
+        env:
+          PR: ${{ steps.changesets.outputs.pullRequestNumber }}
+          GH_TOKEN: ${{ secrets.HIRASSO_ACTIONS_TOKEN }}
