@@ -153,7 +153,8 @@ function stylesPlugin({ isProduction, plugins }: { isProduction: boolean; plugin
        */
       const load = async (path: string, getResult: () => ReturnType<typeof process>) => {
         for (let attempt = 1; ; attempt++) {
-          const start = Date.now();
+          /** Linux mtimes come from a coarse clock, up to one 10ms tick behind Date.now() */
+          const start = Date.now() - 10;
           try {
             const result = await getResult();
             const files = [path, ...result.watchFiles];

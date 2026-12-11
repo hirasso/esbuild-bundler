@@ -1,6 +1,6 @@
 import { test, before, after, mock } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync, existsSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer, type Server } from 'node:http';
@@ -142,7 +142,15 @@ async function getCssLoader(plugins: BundlerPlugin[]) {
   return (path: string) => loaders[0]!({ path: join(dir, path) } as OnLoadArgs);
 }
 
-test('styles: reloads files changed while loading (max 3 times), reports plugin errors', async () => {
+test('styles: reloads files changed while loading (max 3 times), reports plugin errors', async (t) => {
+  /** a clock ahead of the fixture's mtimes, moved only by touch(): independent of real timing and fs clock */
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 60_000 });
+  const touch = () => {
+    /** Linux coarse fs clock: mtime a few ms behind Date.now() */
+    const mtime = new Date(Date.now() - 5);
+    utimesSync(join(dir, 'src/plain.css'), mtime, mtime);
+    t.mock.timers.tick(1000);
+  };
   let behavior: 'touch-once' | 'touch-always' | 'throw-string' | 'throw-remote' = 'touch-once';
   let runs = 0;
   const load = await getCssLoader([
@@ -155,7 +163,7 @@ test('styles: reloads files changed while loading (max 3 times), reports plugin 
             runs++;
             if (behavior === 'throw-string') throw 'plain string';
             if (behavior === 'throw-remote') throw Object.assign(new Error('remote'), { span: { url: new URL('https://example.test/a.scss') } });
-            if (behavior === 'touch-always' || runs === 1) writeFileSync(join(dir, 'src/plain.css'), read('src/plain.css'));
+            if (behavior === 'touch-always' || runs === 1) touch();
             result.messages.push({ type: 'dependency', plugin: 'test', file: join(tmpRoot, 'missing.css'), parent: '' });
           },
         },
