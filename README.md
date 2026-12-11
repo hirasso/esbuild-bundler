@@ -24,10 +24,10 @@ Optional features need their own packages. Missing ones stop the build with the 
 ```sh
 bundler          # watch mode with live reload; production build on exit (Ctrl+C)
 bundler build    # build once, minified
-bundler --config path/to/build.config.mjs
+bundler --config path/to/bundler.config.mjs
 ```
 
-Config: `build.config.ts`, `build.config.mjs` or `build.config.js` in the cwd.
+Config: `bundler.config.ts`, `bundler.config.mjs` or `bundler.config.js` in the cwd.
 
 ```js
 import { defineConfig, tailwind } from '@hirasso/esbuild-bundler';

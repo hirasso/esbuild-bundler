@@ -49,18 +49,18 @@ after(() => {
 
 test('loads a config file, function form gets the mode', async () => {
   writeFiles({
-    'build.config.mjs': "export default ({ mode }) => ({ entries: 'src/main.js', outDir: mode });\n",
+    'bundler.config.mjs': "export default ({ mode }) => ({ entries: 'src/main.js', outDir: mode });\n",
   });
   assert.equal((await loadConfig('production')).outDir, 'production');
-  rmSync(join(dir, 'build.config.mjs'));
+  rmSync(join(dir, 'bundler.config.mjs'));
 });
 
 test('loads a .ts config file', async () => {
   writeFiles({
-    'build.config.ts': "const outDir: string = 'out';\nexport default { entries: 'src/main.js', outDir };\n",
+    'bundler.config.ts': "const outDir: string = 'out';\nexport default { entries: 'src/main.js', outDir };\n",
   });
   assert.equal((await loadConfig('development')).outDir, 'out');
-  rmSync(join(dir, 'build.config.ts'));
+  rmSync(join(dir, 'bundler.config.ts'));
 });
 
 test('builds iife bundles and styles', async () => {

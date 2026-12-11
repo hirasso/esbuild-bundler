@@ -66,13 +66,13 @@ export type ConfigEnv = { mode: Mode };
 export type UserConfigExport = UserConfig | ((env: ConfigEnv) => UserConfig | Promise<UserConfig>);
 
 /**
- * Type helper for `build.config.{mjs,ts}`
+ * Type helper for `bundler.config.{mjs,ts}`
  */
 export function defineConfig<T extends UserConfigExport>(config: T): T {
   return config;
 }
 
-export const configFiles = ['build.config.ts', 'build.config.mjs', 'build.config.js'];
+export const configFiles = ['bundler.config.ts', 'bundler.config.mjs', 'bundler.config.js'];
 
 /**
  * Load the config file (default: first of `configFiles` in the cwd) and resolve it for `mode`

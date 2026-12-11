@@ -12,7 +12,7 @@ const usage = `Usage: bundler [dev|build] [--config <file>]
 
   dev (default)   watch mode with live reload, production build on exit
   build           build once, minified
-  -c, --config    config file (default: build.config.{ts,mjs,js} in the cwd)
+  -c, --config    config file (default: bundler.config.{ts,mjs,js} in the cwd)
   -h, --help      show this help`;
 
 let parsed;
