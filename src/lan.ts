@@ -142,14 +142,17 @@ async function startProxy(url: string, options: LanAccessOptions, addReloadClien
   const shownPort = publicPort ?? activePort;
   const shownLanIp = lanIp || getLanIp();
   const lanUrl = `http://${shownLanIp ?? '<lan-ip>'}:${shownPort}`;
-  const qrCode = shownLanIp ? ['', ...renderUnicodeCompact(lanUrl, { border: 1 }).split('\n')] : [];
+  const qrCode = shownLanIp ? ['', ...renderUnicodeCompact(lanUrl, { border: 1 }).trimEnd().split('\n')] : [];
   console.log(
     [
       '',
       `local  ${styleText('cyan', `http://localhost:${shownPort}`)}`,
       `LAN    ${styleText('cyan', lanUrl)}`,
       ...qrCode,
-    ].join('\n'),
+    ]
+      /** like esbuild's build output */
+      .map((line) => (line ? `  ${line}` : line))
+      .join('\n'),
   );
   return server;
 }
