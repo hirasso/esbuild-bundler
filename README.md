@@ -1,5 +1,8 @@
 # @hirasso/esbuild-bundler
 
+[![Latest Version on npm](https://img.shields.io/npm/v/@hirasso/esbuild-bundler.svg?color=3ef09d)](https://www.npmjs.com/package/@hirasso/esbuild-bundler)
+[![Test Status](https://img.shields.io/github/actions/workflow/status/hirasso/esbuild-bundler/tests.yml?label=tests&color=3ef09d)](https://github.com/hirasso/esbuild-bundler/actions/workflows/tests.yml)
+
 esbuild for sites whose HTML comes from a server (WordPress, Laravel, Kirby, Craft, …): fixed-name bundles, live reload with CSS injection, LAN access for phones. No dev server.
 
 ## Install
