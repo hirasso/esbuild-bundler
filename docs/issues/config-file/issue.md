@@ -58,6 +58,6 @@ Reference project: architektur-fhnw.ch (Vite today, switch planned: `docs/issues
 
 ## Open
 
-- Releases: changesets (`.changeset/`, `.github/workflows/version-or-publish.yml`), npm trusted publishing. Repo stays private and unpublished until tested in architektur-fhnw.ch. First publish manual (`--access public`, plain `pnpm publish` ignores `.changeset/config.json`), then add the trusted publisher on npmjs.com
-- Before publishing: move still-open points to GitHub issues, delete `docs/issues/` and its link at the end of the README's `## Development`
+- Releases: changesets (`.changeset/`, `.github/workflows/version-or-publish.yml`), npm trusted publishing. 0.0.0 published by hand (`--access public`, plain `pnpm publish` ignores `.changeset/config.json`) for testing in architektur-fhnw.ch, repo private. Then add the trusted publisher on npmjs.com. 0.1.0 = merge the "[CI] Release" PR once it works there
+- Before 0.1.0: make the repo public (else no provenance, repo link and issues 404 for others), move still-open points to GitHub issues, delete `docs/issues/` and its link at the end of the README's `## Development`
 - Try it in architektur-fhnw.ch (`pnpm add -D link:~/Repos/esbuild-bundler` or `file:`), then update `migrate-to-esbuild`
