@@ -231,6 +231,8 @@ export function getBuildOptions(
     bundle: true,
     format,
     splitting,
+    /** flat output, also for entries from different folders */
+    entryNames: '[name]',
     chunkNames: '[name]-[hash]',
     target: ['es2020', ...resolveToEsbuildTarget(browserslist(), { printUnknownTargets: false })],
     minify: isProduction,

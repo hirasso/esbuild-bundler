@@ -94,6 +94,12 @@ test('tailwind scans @source templates', async () => {
   assert.match(read('dist/tw/tw.css'), /\.grid-cols-7/);
 });
 
+test('flat output for entries from different folders', async () => {
+  writeFiles({ 'resources/js/front.js': 'console.log(1);\n', 'resources/css/front.css': '.a { color: red; }\n' });
+  await build({ entries: 'resources/{js,css}/*', outDir: 'dist/flat', esbuild: { logLevel: 'silent' } });
+  assert.deepEqual(readdirSync(join(dir, 'dist/flat')).sort(), ['front.css', 'front.js']);
+});
+
 test('emptyOutDir', async () => {
   writeFiles({ 'dist/keep/foreign.txt': 'x' });
   await build({ entries: 'src/main.js', outDir: 'dist/keep', emptyOutDir: false, esbuild: { logLevel: 'silent' } });
