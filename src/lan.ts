@@ -97,7 +97,7 @@ async function startProxy(url: string, options: LanAccessOptions, addReloadClien
     if (req.url === reloadPath) return addReloadClient(req, res);
     const proxyHost = req.headers.host ?? `localhost:${port}`;
     /** forms and REST requests check these against the site */
-    const headers = { ...withoutHopByHopHeaders(req.headers), host: site.host, 'x-forwarded-proto': 'https', 'accept-encoding': 'identity' };
+    const headers = { ...withoutHopByHopHeaders(req.headers), host: site.host, 'x-forwarded-proto': site.protocol.slice(0, -1), 'accept-encoding': 'identity' };
     for (const name of ['origin', 'referer'] as const) {
       headers[name] &&= headers[name].replace(`http://${proxyHost}`, site.origin);
     }

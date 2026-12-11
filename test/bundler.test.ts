@@ -466,6 +466,21 @@ test('lanAccess(): needs a valid url, next free port, detected LAN IP, 502 if th
   }
 });
 
+test('lanAccess(): x-forwarded-proto follows the site URL', async () => {
+  const upstream = createServer((req, res) => res.end(String(req.headers['x-forwarded-proto'])));
+  await new Promise((resolve) => upstream.listen(0, () => resolve(undefined)));
+  const proxyTarget = `http://localhost:${(upstream.address() as AddressInfo).port}`;
+  mock.method(console, 'log', () => {});
+  try {
+    const proxy = await lanAccess({ proxyTarget, port: 3300 }).devServer!({ url: 'http://example.test', addReloadClient: () => {} });
+    assert.equal(await (await fetch('http://localhost:3300')).text(), 'http');
+    proxy.stop();
+  } finally {
+    mock.restoreAll();
+    upstream.close();
+  }
+});
+
 test("missing peer: install hint for the project's package manager", async () => {
   writeFiles({ 'package.json': '{ "packageManager": "pnpm@12.0.0" }' });
   await assert.rejects(importPeer('not-installed-pkg', 'thing()'), {
