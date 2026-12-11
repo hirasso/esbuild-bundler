@@ -27,7 +27,7 @@ jobs:
           token: ${{ secrets.HIRASSO_ACTIONS_TOKEN }}
 
       # before setup-node, so that it can use the pnpm cache
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
 
       - uses: actions/setup-node@v5
         with:
