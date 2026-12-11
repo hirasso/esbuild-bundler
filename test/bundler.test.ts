@@ -343,6 +343,35 @@ test('watch: reloadPort with url, refresh despite build errors, stop ends reload
   }
 });
 
+test('watch: own log lines at the default log level', async () => {
+  writeFiles({ 'src/log.js': 'console.log(1);\n', 'src/log.css': '.log { color: red; }\n', 'log/page.html': '' });
+  const log = mock.method(console, 'log', () => {});
+  const waitForLog = async (pattern: RegExp) => {
+    for (let i = 0; i < 100; i++) {
+      if (log.mock.calls.some((call) => pattern.test(String(call.arguments[0])))) return;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    throw new Error(`No log line matching ${pattern}`);
+  };
+  const watcher = await watch({ entries: ['src/log.js', 'src/log.css'], outDir: 'dist/log', refresh: 'log/*.html' });
+  try {
+    await waitForLog(/built in/);
+    /** esbuild polls for changes */
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    writeFiles({ 'src/log.css': '.log { color: blue; }\n' });
+    await waitForLog(/log\.css .*css injected/);
+    writeFiles({ 'src/log.js': 'console.log(2);\n' });
+    await waitForLog(/log\.js .*\(reload\)/);
+    writeFiles({ 'src/log.js': 'console.log(2 );\n' });
+    await waitForLog(/no changes/);
+    writeFiles({ 'log/page.html': '<p>' });
+    await waitForLog(/page\.html .*\(reload\)/);
+  } finally {
+    await watcher.stop();
+    log.mock.restore();
+  }
+});
+
 test('watch: a failing start stops the servers already running', async () => {
   const reloadPort = await getClosedPort();
   let isStopped = false;

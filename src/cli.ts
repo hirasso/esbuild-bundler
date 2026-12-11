@@ -46,6 +46,7 @@ try {
     for (const signal of ['SIGINT', 'SIGTERM']) {
       process.once(signal, async () => {
         await watcher.stop();
+        console.log('\n⚡ Production build');
         /** fresh process: Ctrl+C also killed this one's esbuild service */
         const configArgs = args.config ? ['--config', args.config] : [];
         const { status } = spawnSync(process.execPath, [...process.execArgv, import.meta.filename, 'build', ...configArgs], {

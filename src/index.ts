@@ -330,7 +330,7 @@ const ignoredDirs = ['node_modules', 'vendor', '.git'];
  * Watch the files matching `patterns`, outside of `ignoredDirs` and `outDir`.
  * Only the glob bases, and ignored folders not even at start: on Linux, Node walks every subfolder
  */
-function watchGlobs(patterns: string[], outDir: string, onChange: () => void) {
+function watchGlobs(patterns: string[], outDir: string, onChange: (file: string) => void) {
   const isInside = (path: string, dir: string) => !relative(dir, path).startsWith('..');
   const isSkipped = (path: string) =>
     path.split(sep).some((segment) => ignoredDirs.includes(segment)) || (outDir !== '' && isInside(path, outDir));
@@ -344,7 +344,7 @@ function watchGlobs(patterns: string[], outDir: string, onChange: () => void) {
     watchers.push(
       watchFs(path, { recursive }, (_event, file) => {
         const changed = file && join(path, file);
-        if (changed && !isSkipped(changed) && patterns.some((pattern) => matchesGlob(changed, pattern))) onChange();
+        if (changed && !isSkipped(changed) && patterns.some((pattern) => matchesGlob(changed, pattern))) onChange(changed);
       }),
     );
   /** subfolders one by one: else a recursive watcher would walk into the ignored ones */
@@ -388,13 +388,33 @@ export async function watch(config: UserConfig) {
   let refreshing = false;
   const { promise: firstBuild, resolve: onFirstBuild } = Promise.withResolvers();
 
+  /** esbuild's `[watch]` lines are replaced by ours, at the default log level */
+  let isLogging = false;
+  let isFirstBuild = true;
+  let startTime = 0;
+  const log = (icon: string, message: string) => {
+    if (!isLogging) return;
+    const time = new Date().toLocaleTimeString('en-GB');
+    console.log(`${styleText('dim', time)} ${icon} ${message}`);
+  };
+
   const reloadPlugin: esbuild.Plugin = {
     name: 'bundler:reload',
     setup(build) {
       build.initialOptions.metafile = true;
+      build.onStart(() => {
+        startTime = performance.now();
+      });
       build.onEnd((result) => {
         onFirstBuild(undefined);
-        if (result.errors.length || !result.metafile) return;
+        const duration = styleText('dim', `${Math.round(performance.now() - startTime)}ms`);
+        const wasFirstBuild = isFirstBuild;
+        isFirstBuild = false;
+        if (wasFirstBuild && isLogging) console.log();
+        if (result.errors.length || !result.metafile) {
+          log(styleText('red', '✘'), `build failed ${duration}`);
+          return;
+        }
         const changed = Object.keys(result.metafile.outputs)
           .filter((file) => !file.endsWith('.map'))
           .filter((file) => {
@@ -403,8 +423,19 @@ export async function watch(config: UserConfig) {
             outputHashes.set(file, hash);
             return isChanged;
           });
+        const isCssOnly = changed.every((file) => file.endsWith('.css'));
+        if (wasFirstBuild) {
+          log(styleText('green', '✓'), `built in ${duration}, watching for changes…`);
+        } else if (refreshing) {
+          /** logged by the `refresh` watcher */
+        } else if (!changed.length) {
+          log(styleText('dim', '✓'), `no changes ${duration}`);
+        } else {
+          const files = changed.map((file) => basename(file)).join(', ');
+          log(styleText('green', '✓'), `${files} ${duration} ${styleText('dim', `(${isCssOnly ? 'css injected' : 'reload'})`)}`);
+        }
         if (refreshing || !changed.length) return;
-        if (changed.every((file) => file.endsWith('.css'))) {
+        if (isCssOnly) {
           notifyBrowsers(changed.map((file) => basename(file)));
         } else {
           notifyBrowsers();
@@ -414,13 +445,17 @@ export async function watch(config: UserConfig) {
   };
 
   const options = getBuildOptions(config, 'development', [reloadPlugin]);
+  if (options.logLevel === 'info') {
+    isLogging = true;
+    options.logLevel = 'warning';
+  }
 
   const reloadServer = await startReloadServer(config.reloadPort ?? 0, addReloadClient);
   const port = (reloadServer.address() as AddressInfo).port;
   const siteUrl = config.url ? new URL(config.url) : undefined;
   const reloadUrl =
     siteUrl && config.reloadPort ? `${siteUrl.protocol}//${siteUrl.hostname}:${port}` : `http://localhost:${port}`;
-  if (config.url) console.log(`\n  ⚡ Watching ${styleText('green', config.url)}`);
+  if (config.url) console.log(`\n⚡ Watching ${styleText('green', config.url)}`);
 
   const devServers: DevServer[] = [];
   const stopServers = () => {
@@ -452,7 +487,7 @@ export async function watch(config: UserConfig) {
   const refreshWatchers = watchGlobs(
     [config.refresh ?? []].flat(),
     relative(process.cwd(), resolve(config.outDir)),
-    () => {
+    (file) => {
       clearTimeout(timeout);
       timeout = setTimeout(async () => {
         refreshing = true;
@@ -463,6 +498,7 @@ export async function watch(config: UserConfig) {
         } finally {
           refreshing = false;
         }
+        log(styleText('cyan', '↻'), `${file} ${styleText('dim', '(reload)')}`);
         notifyBrowsers();
       }, 100);
     },
