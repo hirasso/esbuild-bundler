@@ -170,6 +170,20 @@ test('watch: css injection, reload, refresh, one reload client with splitting', 
   }
 });
 
+test('watch: fixing a broken sass partial rebuilds', async () => {
+  writeFiles({ 'src/broken.scss': '@use "broken-partial";\n', 'src/_broken-partial.scss': '.broken { color: }\n' });
+  const watcher = await watch({ entries: 'src/broken.scss', outDir: 'dist/broken', esbuild: { logLevel: 'silent' } });
+  try {
+    const sse = await listen(watcher.reloadUrl);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    writeFiles({ 'src/_broken-partial.scss': '.broken { color: red; }\n' });
+    await sse.waitFor(/^css \["broken\.css"\]/);
+    sse.close();
+  } finally {
+    await watcher.stop();
+  }
+});
+
 test('missing peer: install hint for the project\'s package manager', async () => {
   writeFiles({ 'package.json': '{ "packageManager": "pnpm@12.0.0" }' });
   await assert.rejects(importPeer('not-installed-pkg', 'thing()'), {

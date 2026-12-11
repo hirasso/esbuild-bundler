@@ -139,7 +139,10 @@ function stylesPlugin({ isProduction, plugins }: { isProduction: boolean; plugin
             const isStale = files.some((file) => (statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0) >= start);
             if (!isStale || attempt === 3) return result;
           } catch (error) {
-            return { errors: [{ text: error instanceof Error ? error.message : String(error) }] };
+            /** sass errors: watch the broken file, else fixing a partial wouldn't rebuild */
+            const url: unknown = (error as { span?: { url?: unknown } }).span?.url;
+            const watchFiles = url instanceof URL && url.protocol === 'file:' ? [fileURLToPath(url)] : [];
+            return { errors: [{ text: error instanceof Error ? error.message : String(error) }], watchFiles };
           }
         }
       };
