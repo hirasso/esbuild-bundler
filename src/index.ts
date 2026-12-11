@@ -162,6 +162,7 @@ function stylesPlugin({ isProduction, plugins }: { isProduction: boolean; plugin
             sourceMap: !isProduction,
             sourceMapIncludeSources: true,
           });
+          console.error('DBG sass', Date.now() % 100000, args.path, JSON.stringify(result.css).slice(0, 200));
           return process(
             result.css,
             args.path,
@@ -321,7 +322,9 @@ export async function watch(config: UserConfig) {
     name: 'bundler:reload',
     setup(build) {
       build.initialOptions.metafile = true;
+      build.onStart(() => { console.error("DBG start", Date.now() % 100000); });
       build.onEnd((result) => {
+        console.error("DBG end", Date.now() % 100000, JSON.stringify(result.errors.map((e) => e.text)));
         onFirstBuild(undefined);
         if (result.errors.length || !result.metafile) return;
         const changed = Object.keys(result.metafile.outputs)

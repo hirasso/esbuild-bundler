@@ -154,6 +154,7 @@ test('watch: css injection, reload, refresh, one reload client with splitting', 
     /** esbuild polls for changes */
     await new Promise((resolve) => setTimeout(resolve, 300));
 
+    console.error('DBG write', Date.now() % 100000);
     writeFiles({ 'src/_partial.scss': '.partial { display: grid; }\n' });
     /** Tailwind also scans the partial (finds `grid`): tw.css may get its own event first */
     await sse.waitFor(/^css \[.*"style\.css"/);
