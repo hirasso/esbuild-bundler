@@ -22,7 +22,7 @@ try {
     options: { config: { type: 'string', short: 'c' }, help: { type: 'boolean', short: 'h' } },
   });
 } catch (error) {
-  console.error(`${error instanceof Error ? error.message : error}\n\n${usage}`);
+  console.error(`${error instanceof Error ? error.message : String(error)}\n\n${usage}`);
   process.exit(1);
 }
 const { values: args, positionals } = parsed;

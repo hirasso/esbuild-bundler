@@ -202,4 +202,5 @@ export default defineConfig({
 ```sh
 pnpm test       # node:test, fixture in tmp/
 pnpm typecheck
+pnpm lint       # oxlint + ESLint Stylistic (--fix: lint:fix), on commit via lefthook (once: pnpm exec lefthook install)
 ```

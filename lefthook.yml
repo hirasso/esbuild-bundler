@@ -1,0 +1,10 @@
+# @see https://lefthook.dev/configuration/
+pre-commit:
+  jobs:
+    - name: lint
+      glob: '*.{ts,js,mjs}'
+      run: pnpm exec oxlint --fix {staged_files}
+      stage_fixed: true
+    - name: typecheck
+      glob: '*.ts'
+      run: pnpm typecheck

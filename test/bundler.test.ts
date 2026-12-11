@@ -1,4 +1,3 @@
-
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync } from 'node:fs';
@@ -248,7 +247,7 @@ test('favicons(): icons, manifest, favicon.ico in another folder', async () => {
   assert.equal(JSON.parse(read('dist/fav/favicons/manifest.webmanifest')).short_name, 'TS');
 });
 
-test('missing peer: install hint for the project\'s package manager', async () => {
+test("missing peer: install hint for the project's package manager", async () => {
   writeFiles({ 'package.json': '{ "packageManager": "pnpm@12.0.0" }' });
   await assert.rejects(importPeer('not-installed-pkg', 'thing()'), {
     message: 'thing() needs not-installed-pkg. Install: pnpm add -D not-installed-pkg',
@@ -274,7 +273,7 @@ test('lanAccess(): proxies the site, rewrites site URLs, serves the reload strea
     });
     res.end(
       '<a href="https://example.test/page">x</a><script src="https://example.test:35729/keep"></script>' +
-        `<i>${req.headers['x-forwarded-proto']}</i>`,
+      `<i>${String(req.headers['x-forwarded-proto'])}</i>`,
     );
   });
   await new Promise((resolve) => upstream.listen(0, () => resolve(undefined)));

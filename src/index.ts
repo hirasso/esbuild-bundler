@@ -121,7 +121,7 @@ function stylesPlugin({ isProduction, plugins }: { isProduction: boolean; plugin
     name: 'bundler:styles',
     async setup(build) {
       const processor = postcss([
-        ...(await Promise.all(plugins.map((plugin) => plugin.postcss?.() ?? []))).flat(),
+        ...(await Promise.all(plugins.map(async (plugin) => plugin.postcss?.() ?? []))).flat(),
         postcssPresetEnv(),
       ]);
 
@@ -379,7 +379,7 @@ export async function watch(config: UserConfig) {
     if (plugin.devServer) devServers.push(await plugin.devServer({ url: config.url, addReloadClient }));
   }
   const clientArgs = [reloadUrl, devServers.length ? siteUrl?.host : undefined, reloadPath];
-  options.banner = { ...options.banner, js: `(${liveReloadClient})(...${JSON.stringify(clientArgs)});` };
+  options.banner = { ...options.banner, js: `(${String(liveReloadClient)})(...${JSON.stringify(clientArgs)});` };
 
   emptyOutDir(config);
   const ctx = await esbuild.context(options);
