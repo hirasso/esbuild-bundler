@@ -18,7 +18,9 @@ function getInstallCommand(packages: string[]) {
   ].find(([, lockfile]) => existsSync(lockfile))?.[0];
   const commands: Record<string, string> = { pnpm: 'pnpm add -D', yarn: 'yarn add -D', bun: 'bun add -d' };
   const add = commands[manager ?? ''] ?? 'npm install -D';
-  return `${add} ${packages.join(' ')}`;
+  /** else pnpm stops on the build script of sass' unused optional @parcel/watcher */
+  const flags = manager === 'pnpm' && packages.includes('sass') ? " --allow-build='!@parcel/watcher'" : '';
+  return `${add} ${packages.join(' ')}${flags}`;
 }
 
 /**

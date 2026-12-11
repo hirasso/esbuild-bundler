@@ -5,8 +5,10 @@ esbuild for sites whose HTML comes from a server (WordPress, Laravel, Kirby, Cra
 ## Install
 
 ```sh
-pnpm add -D @hirasso/esbuild-bundler
+pnpm add -D @hirasso/esbuild-bundler --allow-build=esbuild
 ```
+
+`--allow-build` saves pnpm's build script decision to `pnpm-workspace.yaml`, else pnpm stops and asks.
 
 Node: see `engines` in `package.json`. Targets come from the project's browserslist config.
 
@@ -14,10 +16,8 @@ Optional features need their own packages. Missing ones stop the build with the 
 
 | Feature | Packages |
 | --- | --- |
-| `.scss` files (automatic) | `sass` |
+| `.scss` files (automatic) | `sass` (pnpm: add `--allow-build='!@parcel/watcher'`, unused) |
 | `tailwind()` | `tailwindcss @tailwindcss/postcss` |
-
-pnpm asks once to approve build scripts: `pnpm approve-builds esbuild '!@parcel/watcher'` (`@parcel/watcher` comes with sass, unused).
 
 ## Usage
 
@@ -46,7 +46,7 @@ export default defineConfig({
 | Option | Default | |
 | --- | --- | --- |
 | `entries` | | entry files or glob patterns |
-| `outDir` | | output folder, file names = entry names (no hashes) |
+| `outDir` | | output folder, flat: file names = entry names (no hashes, no subfolders) |
 | `emptyOutDir` | `true` | wipe `outDir` first. Never outside the project |
 | `format` | `'esm'` | `'iife'` for classic scripts (older sites) |
 | `splitting` | on for `esm` | shared + dynamic-import chunks (`[name]-[hash].js`) |
