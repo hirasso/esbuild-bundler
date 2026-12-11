@@ -166,6 +166,9 @@ importers:
 
   .:
     dependencies:
+      '@types/node':
+        specifier: ^24.19.4
+        version: 24.19.4
       browserslist:
         specifier: ^4.29.5
         version: 4.29.6
@@ -191,9 +194,6 @@ importers:
       '@tailwindcss/postcss':
         specifier: ^4.3.3
         version: 4.3.5
-      '@types/node':
-        specifier: ^24.0.0
-        version: 24.19.4
       sass:
         specifier: ^1.108.0
         version: 1.108.2

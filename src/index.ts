@@ -1,3 +1,5 @@
+/** node globals (`process`) in config files without installing @types/node; TS 6 defaults `types` to [] */
+/// <reference types="node" preserve="true" />
 import * as esbuild from 'esbuild';
 import postcss, { type AcceptedPlugin, type ProcessOptions } from 'postcss';
 import postcssPresetEnv from 'postcss-preset-env';
