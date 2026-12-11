@@ -13,17 +13,25 @@ import { createHash } from 'node:crypto';
 import { existsSync, globSync, readFileSync, rmSync, watch as watchFs } from 'node:fs';
 import { importPeer } from './peer.js';
 
-export { browserSync } from './browsersync.js';
+import { reloadPath } from './lan.js';
+
+export { lanAccess } from './lan.js';
 
 /**
  * @typedef {'development' | 'production'} Mode
- * @typedef {import('./browsersync.js').BrowserSyncOptions} BrowserSyncOptions
+ * @typedef {import('./lan.js').LanAccessOptions} LanAccessOptions
  */
 
 /**
- * @typedef {object} DevServer replaces the live reload server in watch mode
- * @property {(cssFiles?: string[]) => void} reload reload the page, or inject the given stylesheets
+ * A server started in watch mode, besides the live reload server
+ * @typedef {object} DevServer
  * @property {() => void} stop
+ */
+
+/**
+ * @typedef {object} DevServerEnv
+ * @property {string} [url]
+ * @property {(req: http.IncomingMessage, res: http.ServerResponse) => void} addReloadClient serve the live reload stream (pages it serves connect to `/__bundler/reload`)
  */
 
 /**
@@ -32,7 +40,7 @@ export { browserSync } from './browsersync.js';
  * @property {string} name
  * @property {(build: esbuild.PluginBuild) => void | Promise<void>} [setup]
  * @property {() => import('postcss').AcceptedPlugin[] | Promise<import('postcss').AcceptedPlugin[]>} [postcss] run before postcss-preset-env
- * @property {(env: { url?: string }) => Promise<DevServer>} [devServer]
+ * @property {(env: DevServerEnv) => Promise<DevServer>} [devServer] a proxy for `url`
  */
 
 /**
@@ -43,9 +51,9 @@ export { browserSync } from './browsersync.js';
  * @property {'esm' | 'iife'} [format] default `esm`, `iife` for classic scripts
  * @property {boolean} [splitting] shared + dynamic-import chunks, default: on for `esm`
  * @property {string | string[]} [refresh] globs whose changes reload the browser, e.g. `**\/*.php`
- * @property {string} [url] site URL: printed on start, proxied by `browserSync()`
+ * @property {string} [url] site URL: printed on start, proxied by `lanAccess()`
  * @property {number} [reloadPort] live reload server port (default: random free one). With `url`: reached at `<url host>:<reloadPort>`
- * @property {BundlerPlugin[]} [plugins] `tailwind()`, `browserSync()`, esbuild plugins (e.g. project build steps)
+ * @property {BundlerPlugin[]} [plugins] `tailwind()`, `lanAccess()`, esbuild plugins (e.g. project build steps)
  * @property {esbuild.BuildOptions} [esbuild] extra esbuild options, merged last
  */
 
@@ -163,13 +171,15 @@ function stylesPlugin({ isProduction, plugins }) {
  * Runs in the browser (injected as a banner in dev builds)
  * With `splitting` the banner lands in every chunk: one client per page only
  * @param {string} url
+ * @param {string | undefined} siteHost set if a proxy serves the site: there, connect same-origin
+ * @param {string} proxyPath
  */
-function liveReloadClient(url) {
+function liveReloadClient(url, siteHost, proxyPath) {
   /** @type {Window & { __bundlerLiveReload?: boolean }} */
   const w = window;
   if (w.__bundlerLiveReload) return;
   w.__bundlerLiveReload = true;
-  const events = new EventSource(url);
+  const events = new EventSource(siteHost && location.host !== siteHost ? proxyPath : url);
   events.addEventListener('reload', () => location.reload());
   events.addEventListener('css', (event) => {
     /** @type {string[]} */
@@ -268,20 +278,11 @@ export async function build(config) {
 /**
  * Start the live reload server
  * @param {number} port 0: random free one
- * @param {Set<http.ServerResponse>} clients
+ * @param {DevServerEnv['addReloadClient']} addReloadClient
  * @returns {Promise<http.Server>}
  */
-async function startReloadServer(port, clients) {
-  const server = http.createServer((req, res) => {
-    res.writeHead(200, {
-      'Content-Type': 'text/event-stream',
-      'Cache-Control': 'no-cache',
-      'Access-Control-Allow-Origin': '*',
-    });
-    res.flushHeaders();
-    clients.add(res);
-    req.on('close', () => clients.delete(res));
-  });
+async function startReloadServer(port, addReloadClient) {
+  const server = http.createServer(addReloadClient);
   await new Promise((resolve, reject) => {
     server.once('error', reject);
     server.listen(port, () => resolve(undefined));
@@ -290,25 +291,29 @@ async function startReloadServer(port, clients) {
 }
 
 /**
- * Watch mode: dev builds, live reload (CSS injection if only stylesheets changed), Browsersync (opt-in)
+ * Watch mode: dev builds, live reload (CSS injection if only stylesheets changed), dev servers from plugins
  * @param {UserConfig} config
  */
 export async function watch(config) {
   /** @type {Set<http.ServerResponse>} */
   const clients = new Set();
-  /** @type {DevServer | undefined} */
-  let devServer;
-  /** @type {http.Server | undefined} */
-  let reloadServer;
-  /** @type {string | undefined} */
-  let reloadUrl;
+  /** @type {DevServerEnv['addReloadClient']} */
+  const addReloadClient = (req, res) => {
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-cache',
+      'Access-Control-Allow-Origin': '*',
+    });
+    res.flushHeaders();
+    clients.add(res);
+    req.on('close', () => clients.delete(res));
+  };
 
   /**
    * Reload all browsers, or inject the given stylesheets
    * @param {string[]} [cssFiles]
    */
   const notifyBrowsers = (cssFiles) => {
-    if (devServer) return devServer.reload(cssFiles);
     const [event, data] = cssFiles ? ['css', JSON.stringify(cssFiles)] : ['reload', ''];
     for (const res of clients) res.write(`event: ${event}\ndata: ${data}\n\n`);
   };
@@ -347,17 +352,20 @@ export async function watch(config) {
 
   const options = getBuildOptions(config, 'development', [reloadPlugin]);
 
-  const devServerPlugin = config.plugins?.find((plugin) => plugin.devServer);
-  if (devServerPlugin?.devServer) {
-    devServer = await devServerPlugin.devServer({ url: config.url });
-  } else {
-    reloadServer = await startReloadServer(config.reloadPort ?? 0, clients);
-    const port = /** @type {import('node:net').AddressInfo} */ (reloadServer.address()).port;
-    const siteUrl = config.url && config.reloadPort ? new URL(config.url) : undefined;
-    reloadUrl = siteUrl ? `${siteUrl.protocol}//${siteUrl.hostname}:${port}` : `http://localhost:${port}`;
-    options.banner = { ...options.banner, js: `(${liveReloadClient})(${JSON.stringify(reloadUrl)});` };
-    if (config.url) console.log(`\n  ⚡ Watching ${styleText('green', config.url)}\n`);
+  const reloadServer = await startReloadServer(config.reloadPort ?? 0, addReloadClient);
+  const port = /** @type {import('node:net').AddressInfo} */ (reloadServer.address()).port;
+  const siteUrl = config.url ? new URL(config.url) : undefined;
+  const reloadUrl =
+    siteUrl && config.reloadPort ? `${siteUrl.protocol}//${siteUrl.hostname}:${port}` : `http://localhost:${port}`;
+  if (config.url) console.log(`\n  ⚡ Watching ${styleText('green', config.url)}`);
+
+  /** @type {DevServer[]} */
+  const devServers = [];
+  for (const plugin of config.plugins ?? []) {
+    if (plugin.devServer) devServers.push(await plugin.devServer({ url: config.url, addReloadClient }));
   }
+  const clientArgs = [reloadUrl, devServers.length ? siteUrl?.host : undefined, reloadPath];
+  options.banner = { ...options.banner, js: `(${liveReloadClient})(...${JSON.stringify(clientArgs)});` };
 
   emptyOutDir(config);
   const ctx = await esbuild.context(options);
@@ -398,9 +406,9 @@ export async function watch(config) {
     async stop() {
       refreshWatcher?.close();
       await ctx.dispose();
-      devServer?.stop();
+      for (const devServer of devServers) devServer.stop();
       for (const res of clients) res.end();
-      reloadServer?.close();
+      reloadServer.close();
     },
   };
 }

@@ -46,11 +46,13 @@ Reference project: architektur-fhnw.ch (Vite today, switch planned: `docs/issues
 
 - Implemented: `src/index.js`, CLI `bin/bundler.js` (`bundler` = watch, `bundler build`), options in `README.md`, tests `test/bundler.test.js`
 - `emptyOutDir` like Vite (default true, never outside the project)
-- `pnpm add -D @hirasso/bundler` installs only what every project needs. `sass`, `tailwindcss` + `@tailwindcss/postcss`, `browser-sync` + `uqr`: optional peer deps, loaded on first use; missing → stop with the install command for the project's package manager. No auto-install (edits lockfiles mid-build, breaks frozen installs in CI)
-- Tailwind and Browsersync are built-in plugins (`tailwind()`, `browserSync()`); sass kicks in on the first `.scss` file
+- `pnpm add -D @hirasso/bundler` installs only what every project needs. `sass`, `tailwindcss` + `@tailwindcss/postcss`, optional peer deps, loaded on first use; missing → stop with the install command for the project's package manager. No auto-install (edits lockfiles mid-build, breaks frozen installs in CI)
+- Tailwind and LAN access are built-in plugins (`tailwind()`, `lanAccess()`); sass kicks in on the first `.scss` file
+- `lanAccess()` is our own `node:http` proxy instead of Browsersync (only needed for phones; Browsersync pulled ~100 packages and needed workarounds). Additive: the desktop keeps live reload on the real URL, proxied pages connect same-origin to `/__bundler/reload`. Not proxied: websockets
+- Node >= 24
 - `format: 'esm'` + `splitting` by default, `iife` for older sites
 - No presets: example configs in `README.md`, configs read env vars themselves
-- `plugins` are esbuild plugins (`setup` runs once → one-off steps like favicons) plus optional bundler hooks: `postcss()`, `devServer({ url })`
+- `plugins` are esbuild plugins (`setup` runs once → one-off steps like favicons) plus optional bundler hooks: `postcss()`, `devServer({ url, addReloadClient })`
 - `refresh` change → rebuild (Tailwind may scan the file), then reload; no race with the CSS rebuild
 - Watch stop → production build in-process (config re-resolved with `mode: 'production'`)
 

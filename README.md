@@ -1,6 +1,6 @@
 # @hirasso/bundler
 
-esbuild for sites whose HTML comes from a server (WordPress, Laravel, Kirby, Craft, …): fixed-name bundles, live reload with CSS injection, Browsersync proxy for phones. No dev server.
+esbuild for sites whose HTML comes from a server (WordPress, Laravel, Kirby, Craft, …): fixed-name bundles, live reload with CSS injection, LAN access for phones. No dev server.
 
 ## Install
 
@@ -8,7 +8,7 @@ esbuild for sites whose HTML comes from a server (WordPress, Laravel, Kirby, Cra
 pnpm add -D @hirasso/bundler
 ```
 
-Requirements: see `engines` in `package.json`. Targets come from the project's browserslist config.
+Node: see `engines` in `package.json`. Targets come from the project's browserslist config.
 
 Optional features need their own packages. Missing ones stop the build with the exact install command:
 
@@ -16,7 +16,6 @@ Optional features need their own packages. Missing ones stop the build with the 
 | --- | --- |
 | `.scss` files (automatic) | `sass` |
 | `tailwind()` | `tailwindcss @tailwindcss/postcss` |
-| `browserSync()` | `browser-sync uqr` |
 
 pnpm asks once to approve build scripts: `pnpm approve-builds esbuild '!@parcel/watcher'` (`@parcel/watcher` comes with sass, unused).
 
@@ -52,14 +51,14 @@ export default defineConfig({
 | `format` | `'esm'` | `'iife'` for classic scripts (older sites) |
 | `splitting` | on for `esm` | shared + dynamic-import chunks (`[name]-[hash].js`) |
 | `refresh` | | globs that reload the browser on change, e.g. `'**/*.php'` (`node_modules`, `vendor`, `outDir` ignored) |
-| `url` | | site URL: printed on start, proxied by `browserSync()` |
+| `url` | | site URL: printed on start, proxied by `lanAccess()` |
 | `reloadPort` | random | live reload server port. With `url`, the page connects to `<url protocol + host>:<reloadPort>` |
-| `plugins` | | `tailwind()`, `browserSync()`, esbuild plugins |
+| `plugins` | | `tailwind()`, `lanAccess()`, esbuild plugins |
 | `esbuild` | | extra esbuild options, merged last (`loader` and `define` are merged) |
 
 `esm` output is loaded as a module: `<script type="module">`, in WordPress `wp_enqueue_script_module()`.
 
-Dev builds connect to the live reload server via a banner script, unless `browserSync()` is used (it injects its own client). Only stylesheets changed → CSS is injected, else the page reloads.
+Dev builds connect to the live reload server via a banner script. Only stylesheets changed → CSS is injected, else the page reloads.
 
 ## Plugins
 
@@ -67,9 +66,9 @@ Dev builds connect to the live reload server via a banner script, unless `browse
 
 Tailwind v4 via `@tailwindcss/postcss`, before postcss-preset-env. `@source` templates are watched: new classes rebuild the CSS, also in new files.
 
-### `browserSync(options)`
+### `lanAccess(options)`
 
-Proxies `url` in watch mode, on localhost and the LAN (with a QR code for phones).
+Makes `url` reachable from phones and other devices on the LAN in watch mode, via a small proxy (with a QR code). Site URLs in responses and redirects point to the proxy, `secure` is stripped from cookies, CSP headers are dropped. Live reload works through the proxy too.
 
 | Option | Default | |
 | --- | --- | --- |
@@ -96,14 +95,14 @@ const copyStatic = {
 export default defineConfig({ /* … */ plugins: [copyStatic] });
 ```
 
-Bundler hooks, besides `setup`: `postcss()` returns postcss plugins (run before postcss-preset-env), `devServer({ url })` replaces the live reload server (returns `{ reload(cssFiles?), stop() }`).
+Bundler hooks, besides `setup`: `postcss()` returns postcss plugins (run before postcss-preset-env), `devServer({ url, addReloadClient })` starts a server in watch mode, e.g. a proxy (returns `{ stop() }`). Pages it serves get live reload from `/__bundler/reload`: route that to `addReloadClient(req, res)`.
 
 ## Example configs
 
-### WordPress theme in DDEV, with Browsersync
+### WordPress theme in DDEV, with LAN access
 
 ```js
-import { defineConfig, tailwind, browserSync } from '@hirasso/bundler';
+import { defineConfig, tailwind, lanAccess } from '@hirasso/bundler';
 
 export default defineConfig({
   entries: ['resources/js/*.ts', 'resources/css/[!_]*.css'],
@@ -112,7 +111,7 @@ export default defineConfig({
   url: process.env.DDEV_PRIMARY_URL,
   plugins: [
     tailwind(),
-    browserSync({
+    lanAccess({
       /** passed in by `just watch`: the container sees neither */
       lanIp: process.env.LAN_IP,
       publicPort: Number(process.env.PUBLIC_PORT) || undefined,
@@ -154,7 +153,7 @@ export default defineConfig({
   outDir: 'public/build',
   refresh: 'resources/views/**/*.php',
   url: 'https://my-site.test',
-  plugins: [browserSync({ proxyTarget: 'http://localhost:60' })],
+  plugins: [lanAccess({ proxyTarget: 'http://localhost:60' })],
 });
 ```
 

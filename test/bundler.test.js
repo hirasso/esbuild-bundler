@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { build, loadConfig, tailwind, watch } from '../src/index.js';
+import { createServer } from 'node:http';
+import { build, lanAccess, loadConfig, tailwind, watch } from '../src/index.js';
 import { importPeer } from '../src/peer.js';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -185,33 +186,62 @@ test('missing peer: install hint for the project\'s package manager', async () =
   rmSync(join(dir, 'package.json'));
 });
 
-test('watch: a devServer plugin replaces the reload server', async () => {
-  /** @type {(string[] | undefined)[]} */
-  const reloads = [];
-  let stopped = false;
+test('lanAccess(): proxies the site, rewrites site URLs, serves the reload stream', async () => {
+  /** fake site behind the proxy */
+  const upstream = createServer((req, res) => {
+    if (req.url === '/redirect') {
+      res.writeHead(302, { location: 'https://example.test/target' });
+      return res.end();
+    }
+    if (req.url === '/api') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      return res.end(JSON.stringify({ url: 'https://example.test/x', host: req.headers.host }));
+    }
+    res.writeHead(200, {
+      'content-type': 'text/html; charset=utf-8',
+      'content-security-policy': "default-src 'self'",
+      'set-cookie': 'session=1; Secure; HttpOnly',
+    });
+    res.end(
+      '<a href="https://example.test/page">x</a><script src="https://example.test:35729/keep"></script>' +
+        `<i>${req.headers['x-forwarded-proto']}</i>`,
+    );
+  });
+  await new Promise((resolve) => upstream.listen(0, () => resolve(undefined)));
+  const upstreamPort = /** @type {import('node:net').AddressInfo} */ (upstream.address()).port;
+
   const watcher = await watch({
-    entries: 'src/style.scss',
-    outDir: 'dist/devserver',
+    entries: 'src/main.js',
+    outDir: 'dist/lan',
     url: 'https://example.test',
     esbuild: { logLevel: 'silent' },
-    plugins: [
-      {
-        name: 'stub',
-        async devServer({ url }) {
-          assert.equal(url, 'https://example.test');
-          return { reload: (cssFiles) => reloads.push(cssFiles), stop: () => (stopped = true) };
-        },
-      },
-    ],
+    plugins: [lanAccess({ proxyTarget: `http://localhost:${upstreamPort}`, port: 3100, lanIp: '10.0.0.2' })],
   });
   try {
-    assert.equal(watcher.reloadUrl, undefined);
+    const proxy = 'http://localhost:3100';
+    const html = await fetch(proxy);
+    const body = await html.text();
+    assert.match(body, /href="http:\/\/localhost:3100\/page"/);
+    assert.match(body, /https:\/\/example\.test:35729\/keep/, 'URLs with a port stay');
+    assert.match(body, /<i>https<\/i>/);
+    assert.equal(html.headers.get('content-security-policy'), null);
+    assert.doesNotMatch(html.headers.get('set-cookie') ?? '', /secure/i);
+
+    const json = await (await fetch(`${proxy}/api`)).json();
+    assert.deepEqual(json, { url: 'http://localhost:3100/x', host: 'example.test' });
+
+    const redirect = await fetch(`${proxy}/redirect`, { redirect: 'manual' });
+    assert.equal(redirect.headers.get('location'), 'http://localhost:3100/target');
+
+    /** the client connects same-origin when proxied */
+    assert.match(read('dist/lan/main.js'), /"example\.test","\/__bundler\/reload"/);
+    const sse = await listen(`${proxy}/__bundler/reload`);
     await new Promise((resolve) => setTimeout(resolve, 300));
-    writeFiles({ 'src/_partial.scss': '.partial { display: block; }\n' });
-    for (let i = 0; i < 100 && !reloads.length; i++) await new Promise((resolve) => setTimeout(resolve, 50));
-    assert.deepEqual(reloads, [['style.css']]);
+    writeFiles({ 'src/shared.js': 'export const shared = (name) => console.warn(name);\n' });
+    assert.equal(await sse.waitFor(/^reload/), 'reload ');
+    sse.close();
   } finally {
     await watcher.stop();
+    upstream.close();
   }
-  assert.ok(stopped);
 });
