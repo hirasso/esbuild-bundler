@@ -58,7 +58,6 @@ Reference project: architektur-fhnw.ch (Vite today, switch planned: `docs/issues
 
 ## Open
 
-- CSS injection into same-origin iframes (WP editor, previews)? Vite doesn't either
 - Releases: changesets (`.changeset/`, `.github/workflows/version-or-publish.yml`), npm trusted publishing. Repo stays private and unpublished until tested in architektur-fhnw.ch. First publish manual (`--access public`, plain `pnpm publish` ignores `.changeset/config.json`), then add the trusted publisher on npmjs.com
 - Before publishing: move still-open points to GitHub issues, delete `docs/issues/` and its link at the end of the README's `## Development`
 - Try it in architektur-fhnw.ch (`pnpm add -D link:~/Repos/esbuild-bundler` or `file:`), then update `migrate-to-esbuild`
