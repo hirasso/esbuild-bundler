@@ -541,7 +541,8 @@ test('lanAccess(): proxies the site, rewrites site URLs, serves the reload strea
  * Run the CLI in the fixture
  */
 function cli(args: string[], env: NodeJS.ProcessEnv = {}) {
-  return spawn(process.execPath, [join(root, 'src/cli.ts'), ...args], { cwd: dir, env: { ...process.env, ...env } });
+  /** detached: own process group, so tests can send Ctrl+C like a terminal does */
+  return spawn(process.execPath, [join(root, 'src/cli.ts'), ...args], { cwd: dir, env: { ...process.env, ...env }, detached: true });
 }
 
 async function getCliResult(...args: string[]) {
@@ -573,23 +574,26 @@ test('cli: help, usage errors, build', async () => {
 });
 
 test('cli: dev builds for production on exit, exits 1 if that fails', async () => {
-  writeFiles({
-    'dev.config.mjs':
-      "export default ({ mode }) => {\n  if (mode === 'production' && process.env.BUNDLER_TEST_FAIL) throw new Error('fail');\n" +
-      "  return { entries: 'src/lazy.js', outDir: 'dist/cli-dev', esbuild: { logLevel: 'silent' } };\n};\n",
-  });
-  for (const [fail, expected] of [['', 0], ['1', 1]] as const) {
+  const config =
+    "export default ({ mode }) => {\n  if (mode === 'production' && process.env.BUNDLER_TEST_FAIL === 'throw') throw new Error('fail');\n" +
+    "  if (mode === 'production' && process.env.BUNDLER_TEST_FAIL === 'kill') process.kill(process.pid, 'SIGKILL');\n" +
+    "  return { entries: 'src/lazy.js', outDir: 'dist/cli-dev', esbuild: { logLevel: 'silent' } };\n};\n";
+  /** default config file for the passing run, to cover both ways of finding the config */
+  writeFiles({ 'bundler.config.mjs': config, 'dev.config.mjs': config });
+  for (const [fail, args, expected] of [['', [], 0], ['throw', ['-c', 'dev.config.mjs'], 1], ['kill', ['-c', 'dev.config.mjs'], 1]] as const) {
     rmSync(join(dir, 'dist/cli-dev'), { recursive: true, force: true });
-    const child = cli(['-c', 'dev.config.mjs'], { BUNDLER_TEST_FAIL: fail });
+    const child = cli([...args], { BUNDLER_TEST_FAIL: fail });
     for (let i = 0; !existsSync(join(dir, 'dist/cli-dev/lazy.js')); i++) {
       assert.ok(i < 100, 'no dev build');
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
     /** signal handlers are registered right after the first build */
     await new Promise((resolve) => setTimeout(resolve, 300));
-    child.kill('SIGINT');
+    /** Ctrl+C: the whole process group, esbuild's service included */
+    process.kill(-child.pid!, 'SIGINT');
     const [code] = await once(child, 'exit');
     assert.equal(code, expected);
     if (!fail) assert.doesNotMatch(read('dist/cli-dev/lazy.js'), /__bundlerLiveReload/);
   }
+  rmSync(join(dir, 'bundler.config.mjs'));
 });

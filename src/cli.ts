@@ -5,6 +5,7 @@
  * bundler build [--config <file>]   build once, minified
  */
 
+import { spawnSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
 import { build, loadConfig, watch } from './index.ts';
 
@@ -45,12 +46,13 @@ try {
     for (const signal of ['SIGINT', 'SIGTERM']) {
       process.once(signal, async () => {
         await watcher.stop();
-        try {
-          await build(await loadConfig('production', args.config));
-          process.exit(0);
-        } catch {
-          process.exit(1);
-        }
+        /** fresh process: Ctrl+C also killed this one's esbuild service */
+        const configArgs = args.config ? ['--config', args.config] : [];
+        const { status } = spawnSync(process.execPath, [...process.execArgv, import.meta.filename, 'build', ...configArgs], {
+          stdio: 'inherit',
+        });
+        /** null: build killed by a signal */
+        process.exit(status ?? 1);
       });
     }
   } else {
