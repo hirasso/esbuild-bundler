@@ -163,5 +163,3 @@ export default defineConfig({
 pnpm test       # node:test, fixture in tmp/
 pnpm typecheck
 ```
-
-Plan and open points: `docs/issues/config-file/issue.md`
