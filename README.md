@@ -207,4 +207,5 @@ export default defineConfig({
 pnpm test       # node:test, fixture in tmp/. Fails below 100% coverage (lines, branches, functions; browser-only code: `node:coverage disable`)
 pnpm typecheck
 pnpm lint       # oxlint + ESLint Stylistic (--fix: lint:fix), on commit via lefthook (once: pnpm exec lefthook install)
+pnpm fallow     # dead code, duplication, complexity (https://fallow.tools)
 ```

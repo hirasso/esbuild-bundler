@@ -8,3 +8,6 @@ pre-commit:
     - name: typecheck
       glob: '*.ts'
       run: pnpm typecheck
+    - name: fallow
+      glob: '*.{ts,js,mjs,json}'
+      run: pnpm fallow --fail-on-issues --quiet
