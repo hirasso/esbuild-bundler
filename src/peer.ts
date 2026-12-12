@@ -32,7 +32,7 @@ function getInstallCommand(packages: string[]) {
 
 /**
  * Import an optional peer dependency, with an install hint if it's missing
- * @param feature what needs it, e.g. `tailwind()`
+ * @param feature what needs it, e.g. `tailwindcss()`
  * @param packages what to install (default: `name`)
  */
 export async function importPeer<T = any>(name: string, feature: string, packages = [name]): Promise<T> {

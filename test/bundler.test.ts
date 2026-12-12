@@ -18,7 +18,7 @@ import {
   getBuildOptions,
   lanAccess,
   loadConfig,
-  tailwind,
+  tailwindcss,
   watch,
   type BundlerPlugin,
 } from '../src/index.ts';
@@ -73,16 +73,17 @@ after(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-test('loads a .mts config file, function form gets the mode', async () => {
+test('loads a .mts config file, function form gets command and mode', async () => {
   writeFiles({
-    'bundler.config.mts': "export default ({ mode }) => ({ entries: 'src/main.js', outDir: mode });\n",
+    'bundler.config.mts': "export default ({ command, mode }) => ({ input: 'src/main.js', outDir: `${command}-${mode}` });\n",
   });
-  assert.equal((await loadConfig('production')).outDir, 'production');
+  assert.equal((await loadConfig('production')).outDir, 'build-production');
+  assert.equal((await loadConfig('development')).outDir, 'serve-development');
   rmSync(join(dir, 'bundler.config.mts'));
 });
 
 test('explains TypeScript syntax Node cannot strip, rethrows other import errors', async () => {
-  writeFiles({ 'enum.config.ts': "enum Dir { Out = 'out' }\nexport default { entries: 'src/main.js', outDir: Dir.Out };\n" });
+  writeFiles({ 'enum.config.ts': "enum Dir { Out = 'out' }\nexport default { input: 'src/main.js', outDir: Dir.Out };\n" });
   await assert.rejects(loadConfig('production', 'enum.config.ts'), /enum is not supported[\s\S]*Node only strips types/);
   writeFiles({ 'broken.config.ts': "throw new Error('broken');\n" });
   await assert.rejects(loadConfig('production', 'broken.config.ts'), /^Error: broken$/);
@@ -90,29 +91,38 @@ test('explains TypeScript syntax Node cannot strip, rethrows other import errors
   rmSync(join(dir, 'broken.config.ts'));
 });
 
-test('loads .env, set variables win', async () => {
+test('loads .env files like Vite: mode and local ones win, set variables win over all', async () => {
+  const keys = ['A', 'B', 'C', 'D', 'E'].map((key) => `BUNDLER_TEST_${key}`);
+  const files = {
+    '.env': keys.map((key) => `${key}=env`).join('\n'),
+    '.env.local': 'BUNDLER_TEST_B=local\nBUNDLER_TEST_C=local\nBUNDLER_TEST_D=local\n',
+    '.env.production': 'BUNDLER_TEST_C=mode\nBUNDLER_TEST_D=mode\n',
+    '.env.production.local': 'BUNDLER_TEST_D=mode-local\n',
+    '.env.development': 'BUNDLER_TEST_E=development\n',
+  };
   writeFiles({
-    '.env': 'BUNDLER_TEST_A=file\nBUNDLER_TEST_B=file\n',
-    'env.config.ts': "export default { entries: 'src/main.js', outDir: process.env.BUNDLER_TEST_A + process.env.BUNDLER_TEST_B };\n",
+    ...files,
+    'env.config.ts': `export default { input: 'src/main.js', outDir: [${keys.map((key) => `process.env.${key}`).join()}].join() };\n`,
   });
-  process.env.BUNDLER_TEST_A = 'env-';
-  assert.equal((await loadConfig('production', 'env.config.ts')).outDir, 'env-file');
-  delete process.env.BUNDLER_TEST_A;
-  delete process.env.BUNDLER_TEST_B;
-  rmSync(join(dir, '.env'));
-  rmSync(join(dir, 'env.config.ts'));
+  process.env.BUNDLER_TEST_A = 'set';
+  try {
+    assert.equal((await loadConfig('production', 'env.config.ts')).outDir, 'set,local,mode,mode-local,env');
+  } finally {
+    for (const key of keys) delete process.env[key];
+    for (const file of [...Object.keys(files), 'env.config.ts']) rmSync(join(dir, file));
+  }
 });
 
 test('loads a .ts config file', async () => {
   writeFiles({
-    'bundler.config.ts': "const outDir: string = 'out';\nexport default { entries: 'src/main.js', outDir };\n",
+    'bundler.config.ts': "const outDir: string = 'out';\nexport default { input: 'src/main.js', outDir };\n",
   });
   assert.equal((await loadConfig('development')).outDir, 'out');
   rmSync(join(dir, 'bundler.config.ts'));
 });
 
 test('defineConfig returns the config, loadConfig without a config file throws', async () => {
-  const config = { entries: 'src/main.js', outDir: 'x' };
+  const config = { input: 'src/main.js', outDir: 'x' };
   assert.equal(defineConfig(config), config);
   await assert.rejects(loadConfig('production'), /No config file found \(bundler\.config\.ts, /);
   await assert.rejects(loadConfig('production', 'missing.ts'), /No config file found \(missing\.ts\)/);
@@ -120,10 +130,22 @@ test('defineConfig returns the config, loadConfig without a config file throws',
 });
 
 test('getBuildOptions: no entries, extra esbuild plugins go last', () => {
-  assert.throws(() => getBuildOptions({ entries: 'nope/*.js', outDir: 'x' }, 'production'), /No entry files found for "nope\/\*\.js"/);
+  assert.throws(() => getBuildOptions({ input: 'nope/*.js', outDir: 'x' }, 'production'), /No entry files found for "nope\/\*\.js"/);
   const extra = { name: 'extra', setup() {} };
-  const options = getBuildOptions({ entries: 'src/main.js', outDir: 'x', esbuild: { plugins: [extra] } }, 'production');
+  const options = getBuildOptions({ input: 'src/main.js', outDir: 'x', esbuild: { plugins: [extra] } }, 'production');
   assert.equal(options.plugins?.at(-1), extra);
+});
+
+test('getBuildOptions: plugins skip falsy values, flatten arrays', () => {
+  const [a, b, c] = ['a', 'b', 'c'].map((name) => ({ name, setup() {} }));
+  const options = getBuildOptions({ input: 'src/main.js', outDir: 'x', plugins: [a, false, [b, null, [c]], undefined] }, 'production');
+  assert.deepEqual(options.plugins?.slice(1).map((plugin) => plugin.name), ['a', 'b', 'c']);
+});
+
+test('import.meta.env.MODE, DEV and PROD', async () => {
+  writeFiles({ 'src/env.js': 'console.log(import.meta.env.MODE, import.meta.env.DEV, import.meta.env.PROD);\n' });
+  await build({ input: 'src/env.js', outDir: 'dist/env', esbuild: { logLevel: 'silent' } });
+  assert.match(read('dist/env/env.js'), /console\.log\("production",!1,!0\)/);
 });
 
 test('emptyOutDir: never the project root or outside of it', async () => {
@@ -132,7 +154,7 @@ test('emptyOutDir: never the project root or outside of it', async () => {
   try {
     writeFiles({ 'keep.txt': 'x', [`${outside}/keep.txt`]: 'x' });
     for (const outDir of ['.', outside]) {
-      await build({ entries: 'src/lazy.js', outDir, esbuild: { logLevel: 'silent' } });
+      await build({ input: 'src/lazy.js', outDir, esbuild: { logLevel: 'silent' } });
       assert.ok(existsSync(join(dir, outDir, 'keep.txt')), outDir);
     }
     assert.equal(warn.mock.callCount(), 2);
@@ -147,7 +169,7 @@ test('emptyOutDir: never the project root or outside of it', async () => {
  */
 async function getCssLoader(plugins: BundlerPlugin[]) {
   const loaders: ((args: OnLoadArgs) => Promise<OnLoadResult>)[] = [];
-  const [styles] = getBuildOptions({ entries: 'src/main.js', outDir: 'x', plugins }, 'production').plugins ?? [];
+  const [styles] = getBuildOptions({ input: 'src/main.js', outDir: 'x', plugins }, 'production').plugins ?? [];
   await styles!.setup({ initialOptions: {}, onLoad: (_options: unknown, callback: never) => loaders.push(callback) } as unknown as PluginBuild);
   return (path: string) => loaders[0]!({ path: join(dir, path) } as OnLoadArgs);
 }
@@ -199,7 +221,7 @@ test('styles: reloads files changed while loading (max 3 times), reports plugin 
 
 test('builds iife bundles and styles', async () => {
   await build({
-    entries: ['src/main.js', 'src/style.scss', 'src/plain.css'],
+    input: ['src/main.js', 'src/style.scss', 'src/plain.css'],
     outDir: 'dist/iife',
     format: 'iife',
     esbuild: { logLevel: 'silent' },
@@ -211,11 +233,11 @@ test('builds iife bundles and styles', async () => {
 });
 
 test('splitting needs esm', async () => {
-  await assert.rejects(build({ entries: 'src/main.js', outDir: 'dist/x', format: 'iife', splitting: true }), /format: "esm"/);
+  await assert.rejects(build({ input: 'src/main.js', outDir: 'dist/x', format: 'iife', splitting: true }), /format: "esm"/);
 });
 
 test('defaults to esm + splitting, chunks named [name]-[hash]', async () => {
-  await build({ entries: 'src/{main,admin}.js', outDir: 'dist/esm', esbuild: { logLevel: 'silent' } });
+  await build({ input: 'src/{main,admin}.js', outDir: 'dist/esm', esbuild: { logLevel: 'silent' } });
   assert.match(read('dist/esm/main.js'), /^import/);
   const files = readdirSync(join(dir, 'dist/esm'));
   assert.ok(files.includes('main.js') && files.includes('admin.js'));
@@ -223,22 +245,22 @@ test('defaults to esm + splitting, chunks named [name]-[hash]', async () => {
   assert.ok(files.some((file) => /^chunk-[A-Z0-9]+\.js$/.test(file)), files.join());
 });
 
-test('tailwind scans @source templates', async () => {
-  await build({ entries: 'src/tw.css', outDir: 'dist/tw', plugins: [tailwind()], esbuild: { logLevel: 'silent' } });
+test('tailwindcss() scans @source templates', async () => {
+  await build({ input: 'src/tw.css', outDir: 'dist/tw', plugins: [tailwindcss()], esbuild: { logLevel: 'silent' } });
   assert.match(read('dist/tw/tw.css'), /\.grid-cols-7/);
 });
 
 test('flat output for entries from different folders', async () => {
   writeFiles({ 'resources/js/front.js': 'console.log(1);\n', 'resources/css/front.css': '.a { color: red; }\n' });
-  await build({ entries: 'resources/{js,css}/*', outDir: 'dist/flat', esbuild: { logLevel: 'silent' } });
+  await build({ input: 'resources/{js,css}/*', outDir: 'dist/flat', esbuild: { logLevel: 'silent' } });
   assert.deepEqual(readdirSync(join(dir, 'dist/flat')).sort(), ['front.css', 'front.js']);
 });
 
 test('emptyOutDir', async () => {
   writeFiles({ 'dist/keep/foreign.txt': 'x' });
-  await build({ entries: 'src/main.js', outDir: 'dist/keep', emptyOutDir: false, esbuild: { logLevel: 'silent' } });
+  await build({ input: 'src/main.js', outDir: 'dist/keep', emptyOutDir: false, esbuild: { logLevel: 'silent' } });
   assert.ok(existsSync(join(dir, 'dist/keep/foreign.txt')));
-  await build({ entries: 'src/main.js', outDir: 'dist/keep', esbuild: { logLevel: 'silent' } });
+  await build({ input: 'src/main.js', outDir: 'dist/keep', esbuild: { logLevel: 'silent' } });
   assert.ok(!existsSync(join(dir, 'dist/keep/foreign.txt')));
 });
 
@@ -278,9 +300,9 @@ async function listen(url: string) {
 
 test('watch: css injection, reload, refresh, one reload client with splitting', async () => {
   const watcher = await watch({
-    entries: ['src/{main,admin}.js', 'src/style.scss', 'src/tw.css'],
+    input: ['src/{main,admin}.js', 'src/style.scss', 'src/tw.css'],
     outDir: 'dist/dev',
-    plugins: [tailwind()],
+    plugins: [tailwindcss()],
     refresh: '**/*.php',
     esbuild: { logLevel: 'silent' },
   });
@@ -312,7 +334,7 @@ test('watch: css injection, reload, refresh, one reload client with splitting', 
 
 test('watch: fixing a broken sass partial rebuilds', async () => {
   writeFiles({ 'src/broken.scss': '@use "broken-partial";\n', 'src/_broken-partial.scss': '.broken { color: }\n' });
-  const watcher = await watch({ entries: 'src/broken.scss', outDir: 'dist/broken', esbuild: { logLevel: 'silent' } });
+  const watcher = await watch({ input: 'src/broken.scss', outDir: 'dist/broken', esbuild: { logLevel: 'silent' } });
   try {
     const sse = await listen(watcher.reloadUrl);
     await new Promise((resolve) => setTimeout(resolve, 300));
@@ -329,7 +351,7 @@ test('watch: reloadPort with url, refresh despite build errors, stop ends reload
   const reloadPort = await getClosedPort();
   const log = mock.method(console, 'log', () => {});
   const watcher = await watch({
-    entries: 'src/refresh.js',
+    input: 'src/refresh.js',
     outDir: 'dist/refresh',
     url: 'https://example.test',
     reloadPort,
@@ -363,7 +385,7 @@ test('watch: own log lines at the default log level', async () => {
     }
     throw new Error(`No log line matching ${pattern}`);
   };
-  const watcher = await watch({ entries: ['src/log.js', 'src/log.css'], outDir: 'dist/log', refresh: 'log/*.html' });
+  const watcher = await watch({ input: ['src/log.js', 'src/log.css'], outDir: 'dist/log', refresh: 'log/*.html' });
   try {
     await waitForLog(/built in/);
     /** esbuild polls for changes */
@@ -387,7 +409,7 @@ test('watch: a failing start stops the servers already running', async () => {
   let isStopped = false;
   const started = { name: 'started', devServer: async () => ({ stop: () => (isStopped = true) }) };
   await assert.rejects(
-    watch({ entries: 'src/lazy.js', outDir: 'dist/fail', reloadPort, plugins: [started, lanAccess()] }),
+    watch({ input: 'src/lazy.js', outDir: 'dist/fail', reloadPort, plugins: [started, lanAccess()] }),
     /needs `url`/,
   );
   assert.ok(isStopped);
@@ -405,7 +427,7 @@ test('copy(): folders, files and globs below their base', async () => {
     'vendor-lib/README.md': 'x',
   });
   await build({
-    entries: 'src/main.js',
+    input: 'src/main.js',
     outDir: 'dist/copy',
     plugins: [
       copy([
@@ -421,7 +443,7 @@ test('copy(): folders, files and globs below their base', async () => {
   }
   assert.ok(!existsSync(join(dir, 'dist/copy/static/lib/README.md')));
   await assert.rejects(
-    build({ entries: 'src/main.js', outDir: 'dist/copy', plugins: [copy([{ src: 'nope/*', dest: '.' }])], esbuild: { logLevel: 'silent' } }),
+    build({ input: 'src/main.js', outDir: 'dist/copy', plugins: [copy([{ src: 'nope/*', dest: '.' }])], esbuild: { logLevel: 'silent' } }),
     /nothing found for nope/,
   );
 });
@@ -431,7 +453,7 @@ test('favicons(): icons, manifest, favicon.ico in another folder', async () => {
     'icon.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="red"/></svg>',
   });
   await build({
-    entries: 'src/main.js',
+    input: 'src/main.js',
     outDir: 'dist/fav',
     plugins: [favicons({ src: 'icon.svg', name: 'Test Site', shortName: 'TS', ico: 'public' })],
     esbuild: { logLevel: 'silent' },
@@ -441,7 +463,7 @@ test('favicons(): icons, manifest, favicon.ico in another folder', async () => {
   assert.equal(JSON.parse(read('dist/fav/favicons/manifest.webmanifest')).short_name, 'TS');
   await assert.rejects(
     build({
-      entries: 'src/main.js',
+      input: 'src/main.js',
       outDir: 'dist/fav',
       plugins: [favicons({ src: 'missing.svg', name: 'Test Site' })],
       esbuild: { logLevel: 'silent' },
@@ -570,7 +592,7 @@ test('lanAccess(): proxies the site, rewrites site URLs, serves the reload strea
   const upstreamPort = (upstream.address() as AddressInfo).port;
 
   const watcher = await watch({
-    entries: 'src/main.js',
+    input: 'src/main.js',
     outDir: 'dist/lan',
     url: 'https://example.test',
     esbuild: { logLevel: 'silent' },
@@ -646,7 +668,7 @@ test('cli: help, usage errors, build', async () => {
   writeFiles({ 'throws.config.ts': "export default () => { throw 'plain string'; };\n" });
   assert.deepEqual(await getCliResult('build', '-c', 'throws.config.ts'), { code: 1, output: 'plain string\n' });
 
-  writeFiles({ 'cli.config.ts': "export default { entries: 'src/lazy.js', outDir: 'dist/cli', esbuild: { logLevel: 'silent' } };\n" });
+  writeFiles({ 'cli.config.ts': "export default { input: 'src/lazy.js', outDir: 'dist/cli', esbuild: { logLevel: 'silent' } };\n" });
   assert.equal((await getCliResult('build', '-c', 'cli.config.ts')).code, 0);
   assert.ok(existsSync(join(dir, 'dist/cli/lazy.js')));
 });
@@ -655,7 +677,7 @@ test('cli: dev builds for production on exit, exits 1 if that fails', async () =
   const config =
     "export default ({ mode }) => {\n  if (mode === 'production' && process.env.BUNDLER_TEST_FAIL === 'throw') throw new Error('fail');\n" +
     "  if (mode === 'production' && process.env.BUNDLER_TEST_FAIL === 'kill') process.kill(process.pid, 'SIGKILL');\n" +
-    "  return { entries: 'src/lazy.js', outDir: 'dist/cli-dev', esbuild: { logLevel: 'silent' } };\n};\n";
+    "  return { input: 'src/lazy.js', outDir: 'dist/cli-dev', esbuild: { logLevel: 'silent' } };\n};\n";
   /** default config file for the passing run, to cover both ways of finding the config */
   writeFiles({ 'bundler.config.ts': config, 'dev.config.ts': config });
   for (const [fail, args, expected] of [['', [], 0], ['throw', ['-c', 'dev.config.ts'], 1], ['kill', ['-c', 'dev.config.ts'], 1]] as const) {

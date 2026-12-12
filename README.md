@@ -21,7 +21,7 @@ Optional features need their own packages. Missing ones stop the build with the 
 | Feature | Packages |
 | --- | --- |
 | `.scss` files (automatic) | `sass` (pnpm: add `--allow-build='!@parcel/watcher'`, unused) |
-| `tailwind()` | `tailwindcss @tailwindcss/postcss` |
+| `tailwindcss()` | `tailwindcss @tailwindcss/postcss` |
 | `favicons()` | `favilib` (pnpm: add `--allow-build=sharp`) |
 
 ## Usage
@@ -32,25 +32,25 @@ bundler build    # build once, minified
 bundler --config path/to/bundler.config.ts
 ```
 
-Config: `bundler.config.ts` in the cwd (`bundler.config.mts` if your `package.json` has no `"type": "module"`). Node only strips types: use `import type` for types and no enums or namespaces. `.env` in the cwd is loaded into `process.env` first; variables already set win.
+Config: `bundler.config.ts` in the cwd (`bundler.config.mts` if your `package.json` has no `"type": "module"`). Node only strips types: use `import type` for types and no enums or namespaces. `.env`, `.env.local`, `.env.[mode]` and `.env.[mode].local` in the cwd are loaded into `process.env` first, like in Vite: later files win, variables already set win over all.
 
 ```js
-import { defineConfig, tailwind } from '@hirasso/esbuild-bundler';
+import { defineConfig, tailwindcss } from '@hirasso/esbuild-bundler';
 
 export default defineConfig({
-  entries: ['resources/js/*.ts', 'resources/css/[!_]*.css'],
+  input: ['resources/js/*.ts', 'resources/css/[!_]*.css'],
   outDir: 'assets/dist',
-  plugins: [tailwind()],
+  plugins: [tailwindcss()],
 });
 ```
 
-`defineConfig` also takes a function: `({ mode }) => config` (`mode`: `development` | `production`).
+`defineConfig` also takes a function: `({ command, mode }) => config` (`command`: `serve` | `build`, `mode`: `development` | `production`).
 
 ## Options
 
 | Option | Default | |
 | --- | --- | --- |
-| `entries` | | entry files or glob patterns |
+| `input` | | entry files or glob patterns |
 | `outDir` | | output folder, flat: file names = entry names (no hashes, no subfolders) |
 | `emptyOutDir` | `true` | wipe `outDir` first. Never outside the project |
 | `format` | `'esm'` | `'iife'` for classic scripts (older sites) |
@@ -58,8 +58,10 @@ export default defineConfig({
 | `refresh` | | globs that reload the browser on change, e.g. `'**/*.php'` (`node_modules`, `vendor`, `outDir` ignored) |
 | `url` | | site URL: printed on start, proxied by `lanAccess()` |
 | `reloadPort` | random | live reload server port. With `url`, the page connects to `<url protocol + host>:<reloadPort>` |
-| `plugins` | | `tailwind()`, `lanAccess()`, `copy()`, `favicons()`, esbuild plugins |
+| `plugins` | | `tailwindcss()`, `lanAccess()`, `copy()`, `favicons()`, esbuild plugins. Falsy values are skipped, arrays flattened: `[isProduction && favicons(…)]` |
 | `esbuild` | | extra esbuild options, merged last (`loader` and `define` are merged) |
+
+Bundled code gets `process.env.NODE_ENV` and `import.meta.env.MODE`, `.DEV`, `.PROD`, like in Vite.
 
 `esm` output is loaded as a module: `<script type="module">`, in WordPress `wp_enqueue_script_module()`.
 
@@ -67,7 +69,7 @@ Dev builds connect to the live reload server via a banner script. Only styleshee
 
 ## Plugins
 
-### `tailwind()`
+### `tailwindcss()`
 
 Tailwind v4 via `@tailwindcss/postcss`, before postcss-preset-env. `@source` templates are watched: new classes rebuild the CSS, also in new files.
 
@@ -146,15 +148,15 @@ Bundler hooks, besides `setup`: `postcss()` returns postcss plugins (run before 
 ### WordPress theme in DDEV, with LAN access
 
 ```js
-import { defineConfig, tailwind, lanAccess } from '@hirasso/esbuild-bundler';
+import { defineConfig, tailwindcss, lanAccess } from '@hirasso/esbuild-bundler';
 
 export default defineConfig({
-  entries: ['resources/js/*.ts', 'resources/css/[!_]*.css'],
+  input: ['resources/js/*.ts', 'resources/css/[!_]*.css'],
   outDir: 'web/app/themes/site/assets/dist',
   refresh: ['web/app/themes/site/**/*.php'],
   url: process.env.DDEV_PRIMARY_URL,
   plugins: [
-    tailwind(),
+    tailwindcss(),
     lanAccess({
       /** passed in by `just watch`: the container sees neither */
       lanIp: process.env.LAN_IP,
@@ -168,7 +170,7 @@ export default defineConfig({
 
 ```js
 export default defineConfig({
-  entries: ['resources/js/*.js', 'resources/css/[!_]*.scss'],
+  input: ['resources/js/*.js', 'resources/css/[!_]*.scss'],
   outDir: 'web/app/themes/site/assets/dist',
   format: 'iife',
   refresh: ['web/app/themes/site/**/*.php'],
@@ -181,7 +183,7 @@ The page connects to `https://<project>.ddev.site:35729`: expose the port via `w
 
 ```js
 export default defineConfig({
-  entries: 'assets-src/*.{js,scss}',
+  input: 'assets-src/*.{js,scss}',
   outDir: 'assets/dist',
   refresh: '**/*.php',
   url: process.env.DDEV_PRIMARY_URL,
@@ -193,7 +195,7 @@ export default defineConfig({
 
 ```js
 export default defineConfig({
-  entries: 'resources/js/app.ts',
+  input: 'resources/js/app.ts',
   outDir: 'public/build',
   refresh: 'resources/views/**/*.php',
   url: 'https://my-site.test',

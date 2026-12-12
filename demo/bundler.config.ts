@@ -1,9 +1,9 @@
-import { defineConfig, lanAccess, tailwind } from '../src/index.ts';
+import { defineConfig, lanAccess, tailwindcss } from '../src/index.ts';
 
 export default defineConfig({
-  entries: 'src/*',
+  input: 'src/*',
   outDir: 'dist',
   url: 'https://demo.test',
   refresh: 'views/**/*.php',
-  plugins: [tailwind(), lanAccess()],
+  plugins: [tailwindcss(), lanAccess()],
 });

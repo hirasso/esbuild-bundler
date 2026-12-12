@@ -54,9 +54,12 @@ export type BundlerPlugin = {
   devServer?: (env: DevServerEnv) => Promise<DevServer>;
 };
 
+/** Like Vite's: falsy values are skipped, arrays flattened */
+export type PluginOption = BundlerPlugin | false | null | undefined | PluginOption[];
+
 export type UserConfig = {
   /** entry files or glob patterns, e.g. `resources/js/*.{js,ts}` */
-  entries: string | string[];
+  input: string | string[];
   outDir: string;
   /** wipe `outDir` before building (default true, only inside the project) */
   emptyOutDir?: boolean;
@@ -70,13 +73,14 @@ export type UserConfig = {
   url?: string;
   /** live reload server port (default: random free one). With `url`: reached at `<url host>:<reloadPort>` */
   reloadPort?: number;
-  /** `tailwind()`, `lanAccess()`, `copy()`, `favicons()`, esbuild plugins (e.g. project build steps) */
-  plugins?: BundlerPlugin[];
+  /** `tailwindcss()`, `lanAccess()`, `copy()`, `favicons()`, esbuild plugins (e.g. project build steps) */
+  plugins?: PluginOption[];
   /** extra esbuild options, merged last */
   esbuild?: esbuild.BuildOptions;
 };
 
-export type ConfigEnv = { mode: Mode };
+/** `serve`: watch mode, `build`: production build */
+export type ConfigEnv = { command: 'serve' | 'build'; mode: Mode };
 export type UserConfigExport = UserConfig | ((env: ConfigEnv) => UserConfig | Promise<UserConfig>);
 
 /**
@@ -90,20 +94,29 @@ export function defineConfig<T extends UserConfigExport>(config: T): T {
 export const configFiles = ['bundler.config.ts', 'bundler.config.mts'];
 
 /**
- * Load `.env` from the cwd into `process.env`. Variables already set win, like in Vite
+ * Load `.env`, `.env.local`, `.env.[mode]`, `.env.[mode].local` from the cwd into `process.env`, later files win.
+ * Variables already set win, like in Vite
  */
-function loadEnvFile() {
-  if (!existsSync('.env')) return;
-  for (const [key, value] of Object.entries(parseEnv(readFileSync('.env', 'utf8')))) {
+function loadEnvFiles(mode: Mode) {
+  const files = ['.env', '.env.local', `.env.${mode}`, `.env.${mode}.local`].filter((file) => existsSync(file));
+  const env = Object.assign({}, ...files.map((file) => parseEnv(readFileSync(file, 'utf8'))));
+  for (const [key, value] of Object.entries<string>(env)) {
     process.env[key] ??= value;
   }
 }
 
 /**
- * Load `.env` and the config file (default: first of `configFiles` in the cwd), resolve it for `mode`
+ * Get the plugins without falsy values and nested arrays
+ */
+function getPlugins({ plugins = [] }: { plugins?: PluginOption[] }): BundlerPlugin[] {
+  return plugins.flatMap((plugin) => (Array.isArray(plugin) ? getPlugins({ plugins: plugin }) : plugin || []));
+}
+
+/**
+ * Load the `.env` files and the config file (default: first of `configFiles` in the cwd), resolve it for `mode`
  */
 export async function loadConfig(mode: Mode, file?: string): Promise<UserConfig> {
-  loadEnvFile();
+  loadEnvFiles(mode);
   if (file && !['.ts', '.mts'].includes(extname(file))) throw new Error(`Config file must be .ts or .mts: ${file}`);
   const path = file ? resolve(file) : configFiles.map((name) => resolve(name)).find((path) => existsSync(path));
   if (!path || !existsSync(path)) throw new Error(`No config file found (${file ?? configFiles.join(', ')})`);
@@ -111,18 +124,19 @@ export async function loadConfig(mode: Mode, file?: string): Promise<UserConfig>
     if (error.code !== 'ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX') throw error;
     throw new Error(`${error.message}\nNode only strips types: no enums, namespaces or parameter properties`, { cause: error });
   });
-  return typeof config === 'function' ? config({ mode }) : config;
+  const command = mode === 'production' ? 'build' : 'serve';
+  return typeof config === 'function' ? config({ command, mode }) : config;
 }
 
 /**
  * Tailwind v4 via `@tailwindcss/postcss`. `@source` templates are watched: new classes rebuild the CSS
  */
-export function tailwind(): BundlerPlugin {
+export function tailwindcss(): BundlerPlugin {
   return {
-    name: 'bundler:tailwind',
+    name: 'bundler:tailwindcss',
     async postcss() {
       const packages = ['@tailwindcss/postcss', 'tailwindcss'];
-      return [(await importPeer('@tailwindcss/postcss', 'tailwind()', packages)).default()];
+      return [(await importPeer('@tailwindcss/postcss', 'tailwindcss()', packages)).default()];
     },
   };
 }
@@ -252,10 +266,10 @@ export function getBuildOptions(
   const isProduction = mode === 'production';
   const { format = 'esm', splitting = format === 'esm', esbuild: extra = {} } = config;
   if (splitting && format !== 'esm') throw new Error('`splitting` needs `format: "esm"`');
-  const plugins = config.plugins ?? [];
+  const plugins = getPlugins(config);
 
-  const entryPoints = [config.entries].flat().flatMap((pattern) => globSync(pattern));
-  if (!entryPoints.length) throw new Error(`No entry files found for ${JSON.stringify(config.entries)}`);
+  const entryPoints = [config.input].flat().flatMap((pattern) => globSync(pattern));
+  if (!entryPoints.length) throw new Error(`No entry files found for ${JSON.stringify(config.input)}`);
 
   const options = {
     entryPoints,
@@ -277,7 +291,12 @@ export function getBuildOptions(
       ),
     ),
     assetNames: '[name].[hash]',
-    define: { 'process.env.NODE_ENV': JSON.stringify(mode) },
+    define: {
+      'process.env.NODE_ENV': JSON.stringify(mode),
+      'import.meta.env.MODE': JSON.stringify(mode),
+      'import.meta.env.DEV': String(!isProduction),
+      'import.meta.env.PROD': String(isProduction),
+    },
     plugins: [
       stylesPlugin({ isProduction, plugins }),
       ...plugins.filter((plugin): plugin is esbuild.Plugin => !!plugin.setup),
@@ -473,7 +492,7 @@ export async function watch(config: UserConfig) {
 
   let ctx: esbuild.BuildContext;
   try {
-    for (const plugin of config.plugins ?? []) {
+    for (const plugin of getPlugins(config)) {
       if (plugin.devServer) devServers.push(await plugin.devServer({ url: config.url, addReloadClient }));
     }
     const clientArgs = [reloadUrl, devServers.length ? siteUrl?.host : undefined, reloadPath];
