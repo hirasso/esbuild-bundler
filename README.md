@@ -4,7 +4,7 @@
 [![Test Status](https://img.shields.io/github/actions/workflow/status/hirasso/esbuild-bundler/tests.yml?label=tests&color=3ef09d)](https://github.com/hirasso/esbuild-bundler/actions/workflows/tests.yml)
 [![Test Coverage](https://img.shields.io/badge/coverage-100%25-3ef09d)](https://github.com/hirasso/esbuild-bundler/actions/workflows/tests.yml)
 
-A "No BS bundler" for sites whose HTML comes from a server
+"No BS" bundler for sites whose HTML comes from a server. fixed-name bundles, live reload with CSS injection, LAN proxy for phones
 
 ## Features
 
