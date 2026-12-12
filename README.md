@@ -4,7 +4,19 @@
 [![Test Status](https://img.shields.io/github/actions/workflow/status/hirasso/esbuild-bundler/tests.yml?label=tests&color=3ef09d)](https://github.com/hirasso/esbuild-bundler/actions/workflows/tests.yml)
 [![Test Coverage](https://img.shields.io/badge/coverage-100%25-3ef09d)](https://github.com/hirasso/esbuild-bundler/actions/workflows/tests.yml)
 
-esbuild for sites whose HTML comes from a server (WordPress, Laravel, Kirby, Craft, …): fixed-name bundles, live reload with CSS injection, LAN access for phones. No dev server.
+A "No BS bundler" for sites whose HTML comes from a server
+
+## Features
+
+- Familiar API leaning on Vite
+- Live reload with CSS injection
+- `http`/`https`-unaware ("just works")
+- No "is the dev server running?" dance, like with Vite
+- No difference between dev and prod builds, except optimizations
+- No need to pass in certificates manually
+- Optional LAN access
+- Fixed-name bundles (`main.ts` produces `main.js`, without hash in the filename). Append a version query string yourself for cache busting, e.g. `main.js?v={{filemtime}}`
+- Bundled first-party [plugins](#plugins)
 
 ## Install
 
@@ -75,7 +87,7 @@ Tailwind v4 via `@tailwindcss/postcss`, before postcss-preset-env. `@source` tem
 
 ### `lanAccess(options)`
 
-Makes `url` reachable from phones and other devices on the LAN in watch mode, via a small proxy (with a QR code). Site URLs in responses and redirects point to the proxy, `secure` is stripped from cookies, CSP headers are dropped. Live reload works through the proxy too.
+Makes the site (`url`) reachable from phones and other devices on the LAN in watch mode, via a small proxy (with a QR code). Site URLs in responses and redirects point to the proxy, `secure` is stripped from cookies, CSP headers are dropped. Live reload works through the proxy too.
 
 | Option | Default | |
 | --- | --- | --- |
